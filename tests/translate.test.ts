@@ -273,6 +273,15 @@ describe("localizing articles", () => {
     expect(punjabi.link).toContain("/pa/news/rain-in-ludhiana-abcdef0123");
   });
 
+  it("keeps photos inside a story in place and translates their captions", async () => {
+    const { localizeStories } = await load();
+    const src = "/media/00000000-0000-0000-0000-000000000000.jpg";
+    const body = `First part.\n\n![New bus stand](${src})\n\n![](${src})\n\nSecond part.`;
+    const [punjabi] = await localizeStories([{ ...story, origin: "newsroom", body }], "pa");
+    expect(punjabi.body).toBe(`pa:First part.\n\n![pa:New bus stand](${src})\n\n![](${src})\n\npa:Second part.`);
+    expect(sentTexts().join(" ")).not.toContain("/media/");
+  });
+
   const punjabiPost: Article = {
     ...story,
     id: "fedcba9876",

@@ -2,17 +2,17 @@ import { randomUUID } from "node:crypto";
 import { cache } from "react";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { needsSetup } from "@/lib/db-errors";
 import { articleId } from "@/lib/parse";
-import { detectImageType, IMAGE_MIME, storedPostSchema, UPLOAD_NAME, type ImageType, type NewsroomPost, type PostInput } from "./schema";
+import { storyPhotos } from "./body";
+import { MEDIA_PREFIX, UPLOAD_NAME, uploadName } from "./photo";
+import { detectImageType, IMAGE_MIME, storedPostSchema, type ImageType, type NewsroomPost, type PostInput } from "./schema";
 
 /**
  * Stories written in the admin dashboard and their photos, stored in Neon
  * Postgres (tables in db/schema.sql). Photos live in the `media` table and are
  * served by app/media/[file]/route.ts, so nothing depends on local disk.
  */
-
-/** Public path prefix the photo route is served under. */
-export const MEDIA_PREFIX = "/media/";
 
 interface PostRow {
   id: string;
@@ -23,10 +23,13 @@ interface PostRow {
   body: string;
   author: string;
   image: string | null;
+  slug: string | null;
   published_at: Date | string;
 }
 
-const POST_COLUMNS = "id, lang, category, title, summary, body, author, image, published_at";
+// The slug is read through to_jsonb, which gives null where the column is missing,
+// so readers still get their pages on a database that `pnpm db:setup` hasn't updated.
+const POST_COLUMNS = "id, lang, category, title, summary, body, author, image, to_jsonb(posts) ->> 'slug' AS slug, published_at";
 
 /** Rows are checked on the way out too, so a hand-edited row can't slip a javascript: URL into pages. */
 function toPost(row: PostRow): NewsroomPost {
@@ -53,12 +56,29 @@ export const listPosts = cache(async (): Promise<NewsroomPost[]> => {
 export async function createPost(input: PostInput, image: string | null = null, now = new Date()): Promise<NewsroomPost> {
   const id = articleId(`newsroom:${randomUUID()}`);
   const rows = (await db().query(
-    `INSERT INTO posts (id, lang, category, title, summary, body, author, image, published_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO posts (id, lang, category, title, summary, body, author, image, slug, published_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING ${POST_COLUMNS}`,
-    [id, input.lang, input.category, input.title, input.summary, input.body, input.author, image, now.toISOString()],
+    [id, input.lang, input.category, input.title, input.summary, input.body, input.author, image, input.slug, now.toISOString()],
   )) as PostRow[];
   return toPost(rows[0]);
+}
+
+/**
+ * Publish a draft: the story is added and the draft removed in one statement,
+ * so it can't be lost halfway or published twice. Returns null if the draft is
+ * gone (published or deleted in another tab).
+ */
+export async function publishDraft(draftId: string, input: PostInput, image: string | null, now = new Date()): Promise<NewsroomPost | null> {
+  const id = articleId(`newsroom:${randomUUID()}`);
+  const rows = (await db().query(
+    `WITH taken AS (DELETE FROM drafts WHERE id = $11 RETURNING id)
+     INSERT INTO posts (id, lang, category, title, summary, body, author, image, slug, published_at)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz FROM taken
+     RETURNING ${POST_COLUMNS}`,
+    [id, input.lang, input.category, input.title, input.summary, input.body, input.author, image, input.slug, now.toISOString(), draftId],
+  )) as PostRow[];
+  return rows[0] ? toPost(rows[0]) : null;
 }
 
 /** One story by id, read fresh (not from the cached list), or null if there is none. */
@@ -68,31 +88,42 @@ export async function getPost(id: string): Promise<NewsroomPost | null> {
 }
 
 /**
- * Replace a story's text, language, section and photo. Its id stays, so links
- * to it keep working even when the headline (and so the slug) changes, and so
- * does its publish time. Returns null if the story is gone.
+ * Replace a story's text, address, language, section and photo. Its id stays,
+ * so links to it keep working even when the slug changes, and so does its
+ * publish time. Returns null if the story is gone.
  */
 export async function updatePost(id: string, input: PostInput, image: string | null): Promise<NewsroomPost | null> {
   const rows = (await db().query(
-    `UPDATE posts SET lang = $2, category = $3, title = $4, summary = $5, body = $6, author = $7, image = $8
+    `UPDATE posts SET lang = $2, category = $3, title = $4, summary = $5, body = $6, author = $7, image = $8, slug = $9
      WHERE id = $1
      RETURNING ${POST_COLUMNS}`,
-    [id, input.lang, input.category, input.title, input.summary, input.body, input.author, image],
+    [id, input.lang, input.category, input.title, input.summary, input.body, input.author, image, input.slug],
   )) as PostRow[];
   return rows[0] ? toPost(rows[0]) : null;
 }
 
-/** Remove a story and its uploaded photo. Returns the removed story, or null if there was none. */
+/** Remove a story and its uploaded photos. Returns the removed story, or null if there was none. */
 export async function deletePost(id: string): Promise<NewsroomPost | null> {
   const rows = (await db().query(`DELETE FROM posts WHERE id = $1 RETURNING ${POST_COLUMNS}`, [id])) as PostRow[];
   const removed = rows[0] ? toPost(rows[0]) : null;
-  if (removed?.image?.startsWith(MEDIA_PREFIX)) {
-    // The story is already gone; a leftover photo must not make the delete look failed.
-    await removeUpload(removed.image.slice(MEDIA_PREFIX.length)).catch((error: unknown) => {
-      console.error("[newsroom] could not remove photo", error);
-    });
-  }
+  if (removed) await discardPhotos(storyPhotos(removed));
   return removed;
+}
+
+/**
+ * Delete uploads a story no longer uses. Links to other sites are left alone.
+ * By now the story itself is saved or deleted, so a leftover file is only
+ * logged and never turns that into an error.
+ */
+export async function discardPhotos(photos: readonly (string | null)[]): Promise<void> {
+  for (const name of new Set(photos.map(uploadName))) {
+    if (!name) continue;
+    try {
+      await removeUpload(name);
+    } catch (error: unknown) {
+      console.error("[newsroom] could not remove photo", error);
+    }
+  }
 }
 
 /** Save an uploaded photo after checking its signature. Returns its public path. */
@@ -109,9 +140,19 @@ export async function saveUpload(bytes: Uint8Array): Promise<string> {
   return `${MEDIA_PREFIX}${name}`;
 }
 
+/** Delete an upload, unless a story or draft still shows it. */
 export async function removeUpload(name: string): Promise<void> {
   if (!UPLOAD_NAME.test(name)) return;
-  await db().query("DELETE FROM media WHERE name = $1", [name]);
+  const unusedIn = (table: "posts" | "drafts") => `NOT EXISTS (SELECT 1 FROM ${table} WHERE image = $2 OR strpos(body, $2) > 0)`;
+  const remove = `DELETE FROM media WHERE name = $1 AND ${unusedIn("posts")}`;
+  const params = [name, `${MEDIA_PREFIX}${name}`];
+  try {
+    await db().query(`${remove} AND ${unusedIn("drafts")}`, params);
+  } catch (error: unknown) {
+    if (!needsSetup(error)) throw error;
+    // No drafts table yet, so no draft can be using the photo.
+    await db().query(remove, params);
+  }
 }
 
 /** Read an uploaded photo by name. Names are checked against a strict pattern before any query. */

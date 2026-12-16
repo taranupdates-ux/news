@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
 import type { Category, Locale } from "./i18n";
+import { headlineSlug, slugWithId } from "./slug";
 import type { Article } from "./types";
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -68,13 +69,7 @@ export function articleId(link: string): string {
 
 /** Readable URL slug from a title (keeps Devanagari/Gurmukhi letters). */
 export function slugify(title: string, id: string): string {
-  const words = title
-    .toLowerCase()
-    .normalize("NFC")
-    .split(/[^\p{L}\p{M}\p{N}]+/u)
-    .filter(Boolean)
-    .slice(0, 8);
-  return words.length ? `${words.join("-")}-${id}` : id;
+  return slugWithId(headlineSlug(title), id);
 }
 
 export function idFromSlug(slug: string): string | null {

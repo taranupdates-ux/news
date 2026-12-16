@@ -2,7 +2,7 @@
 
 import { useState, useTransition, type MouseEvent } from "react";
 import { LoaderCircle, Trash2 } from "lucide-react";
-import { deleteStory } from "@/app/admin/actions";
+import { deleteStory, type DeleteResult } from "@/app/admin/actions";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,10 +26,12 @@ interface DeleteStoryProps {
   /** The story's headline, shown in the dialog so the admin knows which story goes. */
   title: string;
   strings: DeleteStoryStrings;
+  /** The server action that deletes it: a published story unless another is given. */
+  action?: (id: string) => Promise<DeleteResult>;
 }
 
 /** Delete button that asks first in a dialog, because a deleted story can't be brought back. */
-export function DeleteStory({ id, title, strings }: DeleteStoryProps) {
+export function DeleteStory({ id, title, strings, action = deleteStory }: DeleteStoryProps) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -46,7 +48,7 @@ export function DeleteStory({ id, title, strings }: DeleteStoryProps) {
     event.preventDefault();
     setFailed(false);
     startTransition(async () => {
-      const result = await deleteStory(id);
+      const result = await action(id);
       if (result.ok) setOpen(false);
       else setFailed(true);
     });

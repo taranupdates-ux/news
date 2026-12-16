@@ -2,15 +2,23 @@
 
 import Link from "next/link";
 import { startTransition, useActionState, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { CheckCircle2, ImagePlus } from "lucide-react";
+import { CheckCircle2, Eye, ImagePlus, LoaderCircle, Save } from "lucide-react";
 import { publishStory, updateStory } from "@/app/admin/actions";
+import { saveDraft } from "@/app/admin/draft-actions";
+import { BodyEditor } from "@/components/admin/body-editor";
+import { EditionMetas } from "@/components/admin/edition-metas";
+import { StoryPreview } from "@/components/admin/story-preview";
 import { NewsImage } from "@/components/news/client-bits";
 import { Input, Textarea } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { BottomGradient, Label } from "@/components/ui/label";
-import { CATEGORIES, DEFAULT_LOCALE, fill, LANGUAGE_NAMES, LOCALES, type Category, type Locale } from "@/lib/i18n";
-import { INITIAL_PUBLISH_STATE, type EditionMeta, type PublishState } from "@/lib/newsroom/form-state";
-import { LIMITS, MAX_IMAGE_BYTES, type NewsroomPost, type PostField } from "@/lib/newsroom/schema";
+import { formatClock } from "@/lib/format";
+import { CATEGORIES, DEFAULT_LOCALE, fill, LANGUAGE_NAMES, LOCALES, localePath, type Category, type Locale } from "@/lib/i18n";
+import { fromEditorBlocks, toEditorBlocks, type EditorBlock } from "@/lib/newsroom/body";
+import { INITIAL_PUBLISH_STATE, type PublishState } from "@/lib/newsroom/form-state";
+import { LIMITS, MAX_IMAGE_BYTES, type NewsroomDraft, type NewsroomPost, type PostField } from "@/lib/newsroom/schema";
 import type { NewsroomStrings } from "@/lib/newsroom/strings";
+import { customSlug, headlineSlug, slugWithId } from "@/lib/slug";
 import { cn } from "@/lib/utils";
 
 interface PublishFormProps {
@@ -19,19 +27,40 @@ interface PublishFormProps {
   siteName: string;
   /** A published story to edit. Without one the form writes a new story. */
   story?: NewsroomPost;
+  /** A draft to carry on with. */
+  draft?: NewsroomDraft;
+  /** The draft this page was opened for was published or deleted. */
+  draftGone?: boolean;
 }
+
+type Intent = "publish" | "draft";
 
 /**
  * The publish desk: status line on top, then the form. A new story gets a fresh
  * form after every publish; an edited one comes back with its saved text.
+ * Saving a draft keeps the form as it is.
  */
 export function PublishForm(props: PublishFormProps) {
-  const [state, formAction, pending] = useActionState(props.story ? updateStory : publishStory, INITIAL_PUBLISH_STATE);
   const { strings, story } = props;
+  const [intent, setIntent] = useState<Intent>("publish");
+  const submit = (prev: PublishState, { intent, data }: { intent: Intent; data: FormData }): Promise<PublishState> => {
+    if (intent === "draft") return saveDraft(prev, data);
+    return story ? updateStory(prev, data) : publishStory(prev, data);
+  };
+  const [state, dispatch, pending] = useActionState(submit, INITIAL_PUBLISH_STATE);
+  const statusRef = useRef<HTMLDivElement>(null);
+
+  // The button is at the end of a long form; bring the confirmation into view.
+  useEffect(() => {
+    if (state.status === "success") statusRef.current?.scrollIntoView({ block: "center" });
+  }, [state]);
 
   return (
     <div>
-      <div aria-live="polite" role="status">
+      <div ref={statusRef} aria-live="polite" role="status">
+        {props.draftGone && state.status === "idle" ? (
+          <p className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 px-5 py-4 text-sm text-amber-100">{strings.draftGoneNote}</p>
+        ) : null}
         {state.status === "success" ? (
           <div className="mb-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-5 py-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -49,16 +78,18 @@ export function PublishForm(props: PublishFormProps) {
             </Link>
           </div>
         ) : null}
-        {state.status === "error" ? (
-          <p className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-5 py-4 font-medium text-red-200">{strings.errors[state.message]}</p>
-        ) : null}
       </div>
       <StoryForm
         key={state.version}
         {...props}
         state={state}
-        pending={pending}
-        onSubmit={(formData) => startTransition(() => formAction(formData))}
+        // A draft that has just been published is gone; the fresh form starts a new story.
+        draft={state.status === "success" ? undefined : props.draft}
+        pending={pending ? intent : null}
+        onSubmit={(next, data) => {
+          setIntent(next);
+          startTransition(() => dispatch({ intent: next, data }));
+        }}
       />
     </div>
   );
@@ -66,8 +97,9 @@ export function PublishForm(props: PublishFormProps) {
 
 interface StoryFormProps extends PublishFormProps {
   state: PublishState;
-  pending: boolean;
-  onSubmit: (formData: FormData) => void;
+  /** What is being saved right now, if anything. */
+  pending: Intent | null;
+  onSubmit: (intent: Intent, formData: FormData) => void;
 }
 
 function isHttps(value: string): boolean {
@@ -77,11 +109,19 @@ function isHttps(value: string): boolean {
 const pill =
   "block cursor-pointer rounded-lg border border-white/10 bg-zinc-900 px-4 py-2 text-sm font-medium text-neutral-300 transition hover:border-white/30 peer-checked:border-sky-400 peer-checked:bg-sky-500/15 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400";
 
-function StoryForm({ strings, categoryLabels, siteName, story, state, pending, onSubmit }: StoryFormProps) {
-  const [lang, setLang] = useState<Locale>(story?.lang ?? DEFAULT_LOCALE);
-  const [category, setCategory] = useState<Category | "">(story?.category ?? "");
-  const [title, setTitle] = useState(story?.title ?? "");
-  const [summary, setSummary] = useState(story?.summary ?? "");
+function StoryForm({ strings, categoryLabels, siteName, story, draft, state, pending, onSubmit }: StoryFormProps) {
+  const initial = story ?? draft;
+  const formRef = useRef<HTMLFormElement>(null);
+  const [lang, setLang] = useState<Locale>(initial?.lang ?? DEFAULT_LOCALE);
+  const [category, setCategory] = useState<Category | "">(initial?.category ?? "");
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [slug, setSlug] = useState(initial?.slug ?? "");
+  const [summary, setSummary] = useState(initial?.summary ?? "");
+  const [blocks, setBlocks] = useState<readonly EditorBlock[]>(() => toEditorBlocks(initial?.body ?? ""));
+  const [author, setAuthor] = useState(initial?.author ?? "");
+  const [uploading, setUploading] = useState(false);
+  /** When the preview was opened, or null while it is closed. */
+  const [previewedAt, setPreviewedAt] = useState<string | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [photoUrl, setPhotoUrl] = useState("");
   const [fileUrl, setFileUrl] = useState<string | null>(null);
@@ -93,9 +133,24 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
   }, []);
 
   const [photoTooBig, setPhotoTooBig] = useState(false);
+
+  // The draft as last saved. After a save its photo is on the server, so the
+  // photo fields start over; everything typed stays as it is.
+  const [savedDraft, setSavedDraft] = useState(draft);
+  const [photoFieldKey, setPhotoFieldKey] = useState(0);
+  if (state.status === "draftSaved" && state.draft !== savedDraft) {
+    setSavedDraft(state.draft);
+    setPhotoFieldKey(photoFieldKey + 1);
+    setFileUrl(null);
+    setPhotoUrl("");
+    setRemovePhoto(false);
+  }
   const serverInvalid: Partial<Record<PostField, true>> = state.status === "error" ? state.fields : {};
   const invalid: Partial<Record<PostField, true>> = photoTooBig ? { ...serverInvalid, imageFile: true } : serverInvalid;
-  const currentPhoto = story?.image && !removePhoto ? story.image : null;
+  const savedPhoto = (story ?? savedDraft)?.image ?? null;
+  const currentPhoto = removePhoto ? null : savedPhoto;
+  const body = fromEditorBlocks(blocks);
+  const busy = pending !== null || uploading;
   const previewSrc = fileUrl ?? (isHttps(photoUrl) ? photoUrl.trim() : currentPhoto);
 
   const choosePhoto = (input: HTMLInputElement) => {
@@ -113,16 +168,31 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
   const submit = (event: FormEvent<HTMLFormElement>) => {
     // Submitting by hand keeps what was typed if the server sends the form back.
     event.preventDefault();
-    onSubmit(new FormData(event.currentTarget));
+    send("publish");
   };
+
+  const send = (intent: Intent) => {
+    // A photo still on its way would be missing from the story.
+    if (busy || !formRef.current) return;
+    onSubmit(intent, new FormData(formRef.current));
+  };
+
+  const publishFromPreview = () => {
+    setPreviewedAt(null);
+    send("publish");
+  };
+
+  const publishLabel = story ? (pending ? strings.saving : strings.save) : pending === "publish" ? strings.publishing : strings.publish;
 
   const describe = (id: PostField, hint?: boolean) => cn(hint && `${id}-hint`, invalid[id] && `${id}-error`) || undefined;
 
   return (
     <div className="grid gap-8 lg:grid-cols-12">
-      <form onSubmit={submit} noValidate className="space-y-7 rounded-2xl border border-white/10 bg-neutral-900/60 p-5 sm:p-7 lg:col-span-7" aria-busy={pending}>
+      <form ref={formRef} onSubmit={submit} noValidate className="space-y-7 rounded-2xl border border-white/10 bg-neutral-900/60 p-5 sm:p-7 lg:col-span-7" aria-busy={pending !== null}>
         {story ? <input type="hidden" name="id" value={story.id} /> : null}
-        <fieldset aria-describedby={describe("lang", true)}>
+        {savedDraft ? <input type="hidden" name="draftId" value={savedDraft.id} /> : null}
+        <input type="hidden" name="body" value={body} />
+        <fieldset id="lang" tabIndex={-1} className="outline-none" aria-describedby={describe("lang", true)}>
           <legend className="text-sm font-medium text-white">{strings.language}</legend>
           <div className={cn("mt-3 grid grid-cols-3 gap-2 sm:max-w-md", invalid.lang && "rounded-lg ring-2 ring-red-500 ring-offset-4 ring-offset-neutral-900")}>
             {LOCALES.map((l) => (
@@ -140,7 +210,7 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
           <FieldError id="lang" show={invalid.lang} strings={strings} />
         </fieldset>
 
-        <fieldset aria-describedby={describe("category")}>
+        <fieldset id="category" tabIndex={-1} className="outline-none" aria-describedby={describe("category")}>
           <legend className="text-sm font-medium text-white">{strings.section}</legend>
           <div className={cn("mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4", invalid.category && "rounded-lg ring-2 ring-red-500 ring-offset-4 ring-offset-neutral-900")}>
             {CATEGORIES.map((c) => (
@@ -167,6 +237,30 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
           />
         </Field>
 
+        <Field id="slug" label={strings.slug} hint={strings.slugHint} count={`${slug.length}/${LIMITS.slug.max}`} strings={strings} invalid={invalid.slug}>
+          <Input
+            id="slug"
+            name="slug"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            // Show what will really be saved: no spaces, capitals or symbols.
+            onBlur={() => setSlug(customSlug(slug))}
+            maxLength={LIMITS.slug.max}
+            placeholder={headlineSlug(title)}
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={invalid.slug}
+            aria-describedby={describe("slug", true)}
+          />
+          <p className="text-xs break-all text-neutral-400">
+            {strings.slugPreview}{" "}
+            <span className="text-sky-300">
+              {localePath(lang, `/news/${slugWithId(customSlug(slug) || headlineSlug(title), story?.id ?? `(${strings.slugCode})`)}`)}
+            </span>
+          </p>
+        </Field>
+
         <Field id="summary" label={strings.summary} hint={strings.summaryHint} count={`${summary.length}/${LIMITS.summary.max}`} strings={strings} invalid={invalid.summary}>
           <Textarea
             id="summary"
@@ -182,15 +276,16 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
         </Field>
 
         <Field id="body" label={strings.body} hint={strings.bodyHint} strings={strings} invalid={invalid.body}>
-          <Textarea
+          <BodyEditor
             id="body"
-            name="body"
-            rows={12}
-            defaultValue={story?.body}
-            maxLength={LIMITS.body.max}
+            blocks={blocks}
+            onChange={setBlocks}
+            uploading={uploading}
+            onUploading={setUploading}
             lang={lang}
-            aria-invalid={invalid.body}
-            aria-describedby={describe("body", true)}
+            strings={strings}
+            invalid={invalid.body}
+            describedBy={describe("body", true)}
           />
         </Field>
 
@@ -198,7 +293,8 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
           <Input
             id="author"
             name="author"
-            defaultValue={story?.author}
+            value={author}
+            onChange={(e) => setAuthor(e.target.value)}
             maxLength={LIMITS.author.max}
             autoComplete="name"
             aria-invalid={invalid.author}
@@ -212,9 +308,12 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
             <div className="flex items-center gap-2">
               <ImagePlus className="h-5 w-5 shrink-0 text-sky-400" aria-hidden />
               <Input
+                key={photoFieldKey}
                 id="imageFile"
                 name="imageFile"
                 type="file"
+                // A save in progress takes the photo fields with it, then clears them.
+                disabled={pending !== null}
                 accept="image/jpeg,image/png,image/webp"
                 onChange={(e) => choosePhoto(e.target)}
                 aria-invalid={invalid.imageFile}
@@ -229,6 +328,7 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
               id="imageUrl"
               name="imageUrl"
               type="url"
+              disabled={pending !== null}
               inputMode="url"
               value={photoUrl}
               onChange={(e) => setPhotoUrl(e.target.value)}
@@ -240,25 +340,38 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
           </Field>
         </div>
 
-        {story?.image ? (
+        {savedPhoto ? (
           <div className="-mt-3 space-y-1">
             <p className="text-xs text-neutral-500">{strings.currentPhoto}</p>
             <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-neutral-300">
-              <input type="checkbox" name="removePhoto" checked={removePhoto} onChange={(e) => setRemovePhoto(e.target.checked)} className="h-4 w-4 accent-sky-500" />
+              <input type="checkbox" name="removePhoto" disabled={pending !== null} checked={removePhoto} onChange={(e) => setRemovePhoto(e.target.checked)} className="h-4 w-4 accent-sky-500" />
               {strings.removePhoto}
             </label>
           </div>
         ) : null}
 
-        <div className="border-t border-white/10 pt-6">
-          <button
-            type="submit"
-            disabled={pending}
-            className="group/btn relative block h-11 w-full rounded-md bg-gradient-to-br from-zinc-900 to-zinc-900 font-semibold text-white shadow-[0px_1px_0px_0px_#ffffff40_inset,0px_-1px_0px_0px_#ffffff40_inset] transition hover:from-zinc-800 disabled:cursor-wait disabled:opacity-70 sm:w-auto sm:px-10"
-          >
-            {story ? (pending ? strings.saving : strings.save) : pending ? strings.publishing : strings.publish}
-            <BottomGradient />
-          </button>
+        <div className="space-y-4 border-t border-white/10 pt-6">
+          <FormStatus state={state} strings={strings} />
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <button
+              type="submit"
+              disabled={busy}
+              className="group/btn relative block h-11 w-full rounded-md bg-gradient-to-br from-zinc-900 to-zinc-900 font-semibold text-white shadow-[0px_1px_0px_0px_#ffffff40_inset,0px_-1px_0px_0px_#ffffff40_inset] transition hover:from-zinc-800 disabled:cursor-wait disabled:opacity-70 sm:w-auto sm:px-10"
+            >
+              {publishLabel}
+              <BottomGradient />
+            </button>
+            <Button type="button" variant="outline" size="lg" onClick={() => setPreviewedAt(new Date().toISOString())}>
+              <Eye aria-hidden />
+              {strings.previewOpen}
+            </Button>
+            {story ? null : (
+              <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => send("draft")}>
+                {pending === "draft" ? <LoaderCircle className="animate-spin" aria-hidden /> : <Save aria-hidden />}
+                {pending === "draft" ? strings.saving : strings.saveDraft}
+              </Button>
+            )}
+          </div>
         </div>
       </form>
 
@@ -277,42 +390,68 @@ function StoryForm({ strings, categoryLabels, siteName, story, state, pending, o
           </div>
         </div>
       </aside>
+
+      <StoryPreview
+        story={
+          previewedAt
+            ? { lang, category: category || null, title, summary, body, author, image: previewSrc, publishedAt: story?.publishedAt ?? previewedAt }
+            : null
+        }
+        onClose={() => setPreviewedAt(null)}
+        onPublish={publishFromPreview}
+        publishLabel={publishLabel}
+        note={story ? strings.previewUnsaved : strings.previewUnpublished}
+        disabled={busy}
+        strings={strings}
+      />
     </div>
   );
 }
 
-/** The title and description each edition hands to search engines and social apps, like a search result. */
-function EditionMetas({ metas, strings }: { metas: EditionMeta[]; strings: NewsroomStrings }) {
+/** Form order, so the list of problems reads from top to bottom. */
+const FIELD_ORDER: readonly PostField[] = ["lang", "category", "title", "slug", "summary", "body", "author", "imageFile", "imageUrl"];
+
+function goToField(id: PostField): void {
+  const field = document.getElementById(id);
+  field?.scrollIntoView({ block: "center" });
+  field?.focus({ preventScroll: true });
+}
+
+/** What happened to the last save, next to the buttons that made it. */
+function FormStatus({ state, strings }: { state: PublishState; strings: NewsroomStrings }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // The list of problems can open below the edge of the screen.
+  useEffect(() => {
+    if (state.status === "error") ref.current?.scrollIntoView({ block: "nearest" });
+  }, [state]);
+
   return (
-    <section aria-labelledby="edition-metas" className="mt-5 border-t border-emerald-500/20 pt-4">
-      <h2 id="edition-metas" className="text-sm font-semibold text-white">
-        {strings.metasTitle}
-      </h2>
-      <p className="text-xs text-neutral-400">{strings.metasNote}</p>
-      <ul className="mt-3 grid gap-3 lg:grid-cols-3">
-        {metas.map((meta) => (
-          <li key={meta.lang} lang={meta.lang} className="rounded-lg border border-white/10 bg-neutral-950/70 p-4">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-neutral-200">{LANGUAGE_NAMES[meta.lang].native}</span>
-              <span className="flex gap-1">
-                {meta.custom ? <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300">{strings.metaCustom}</span> : null}
-                {meta.original ? <span className="rounded bg-white/10 px-1.5 py-0.5 text-neutral-300">{strings.metaOriginal}</span> : null}
-              </span>
-            </div>
-            <Link href={meta.path} target="_blank" className="mt-2 block truncate text-xs text-emerald-300 hover:underline" dir="ltr">
-              {decodeURI(meta.path)}
-            </Link>
-            <p className="mt-1 line-clamp-2 font-medium leading-snug text-sky-300">{meta.title}</p>
-            <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-neutral-400">{meta.description}</p>
-            {meta.translated ? null : (
-              <p lang="en" className="mt-2 text-xs text-amber-300">
-                {strings.metaPending}
-              </p>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div ref={ref} role="status" className="scroll-my-24">
+      {state.status === "error" ? (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-5 py-4 text-red-200">
+          <p className="font-medium">{strings.errors[state.message]}</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm empty:hidden">
+            {FIELD_ORDER.filter((field) => state.fields[field]).map((field) => (
+              <li key={field}>
+                <button type="button" onClick={() => goToField(field)} className="text-left underline underline-offset-2 hover:text-white">
+                  {strings.errors[field]}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {state.status === "draftSaved" ? (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-emerald-200">
+          <CheckCircle2 className="size-4 shrink-0 text-emerald-400" aria-hidden />
+          {fill(strings.draftSaved, { time: formatClock(state.draft.updatedAt, "en") })}
+          <Link href="/admin/drafts" className="font-medium text-sky-300 hover:underline">
+            {strings.seeDrafts}
+          </Link>
+        </p>
+      ) : null}
+    </div>
   );
 }
 

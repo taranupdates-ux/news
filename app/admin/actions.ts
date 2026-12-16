@@ -8,16 +8,20 @@ import { LOGIN_PAGE } from "@/lib/admin/guard";
 import { decoyHash, verifyPassword } from "@/lib/admin/password";
 import { findAdminByEmail } from "@/lib/admin/repository";
 import { adminConfigured, clientAddress, currentAdmin, endSession, startSession } from "@/lib/admin/session";
+import { needsSetup } from "@/lib/db-errors";
 import { articlePath } from "@/lib/format";
 import { LOCALES } from "@/lib/i18n";
 import { postToArticle } from "@/lib/newsroom/article";
+import { storyPhotos } from "@/lib/newsroom/body";
+import { getDraft } from "@/lib/newsroom/draft-store";
+import { choosePhoto, droppedPhotos, readStoryForm, text } from "@/lib/newsroom/form";
 import type { EditionMeta, MetaState, PublishState, SignInState } from "@/lib/newsroom/form-state";
 import { parseMetaForm, storyMeta } from "@/lib/newsroom/meta";
 import { metaOverridesFor, saveMetaOverrides } from "@/lib/newsroom/meta-store";
 import { localizeStories } from "@/lib/translate/articles";
 import type { Article } from "@/lib/types";
-import { detectImageType, MAX_IMAGE_BYTES, parsePostInput, type NewsroomPost, type PostField, type PostInput } from "@/lib/newsroom/schema";
-import { createPost, deletePost, getPost, MEDIA_PREFIX, POSTS_TAG, removeUpload, saveUpload, updatePost } from "@/lib/newsroom/store";
+import { POST_ID, type NewsroomPost } from "@/lib/newsroom/schema";
+import { createPost, deletePost, discardPhotos, getPost, POSTS_TAG, publishDraft, saveUpload, updatePost } from "@/lib/newsroom/store";
 
 const ADMIN_HOME = "/admin";
 
@@ -32,11 +36,6 @@ const credentialsSchema = z.object({
   email: z.string().trim().max(254).pipe(z.email()),
   password: z.string().min(1).max(200),
 });
-
-function text(formData: FormData, name: string): string | undefined {
-  const value = formData.get(name);
-  return typeof value === "string" ? value : undefined;
-}
 
 export async function signIn(_prev: SignInState, formData: FormData): Promise<SignInState> {
   if (!adminConfigured()) return { error: "notConfigured" };
@@ -73,53 +72,6 @@ export async function signOut(): Promise<void> {
   redirect(LOGIN_PAGE);
 }
 
-/** Read the optional photo upload. Returns its bytes, null when none was chosen, or "invalid". */
-async function readPhoto(formData: FormData): Promise<Uint8Array | null | "invalid"> {
-  const file = formData.get("imageFile");
-  if (!(file instanceof File) || file.size === 0) return null;
-  if (file.size > MAX_IMAGE_BYTES) return "invalid";
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  return detectImageType(bytes) ? bytes : "invalid";
-}
-
-type StoryForm =
-  | { ok: true; data: PostInput; photo: Uint8Array | null }
-  | { ok: false; fields: Partial<Record<PostField, true>> };
-
-/** The story fields shared by the publish and edit forms, checked. */
-async function readStoryForm(formData: FormData): Promise<StoryForm> {
-  const parsed = parsePostInput({
-    // The language the story is written in; the other two editions translate it.
-    lang: text(formData, "lang"),
-    category: text(formData, "category"),
-    title: text(formData, "title"),
-    summary: text(formData, "summary"),
-    body: text(formData, "body"),
-    author: text(formData, "author"),
-    imageUrl: text(formData, "imageUrl") ?? "",
-  });
-  const photo = await readPhoto(formData);
-
-  const fields: Partial<Record<PostField, true>> = {};
-  if (!parsed.ok) for (const key of Object.keys(parsed.errors) as PostField[]) fields[key] = true;
-  if (photo === "invalid") fields.imageFile = true;
-  if (!parsed.ok || photo === "invalid") return { ok: false, fields };
-  return { ok: true, data: parsed.data, photo };
-}
-
-const uploadName = (image: string | null): string | null => (image?.startsWith(MEDIA_PREFIX) ? image.slice(MEDIA_PREFIX.length) : null);
-
-/** Delete a photo upload nobody uses any more. A leftover file must never turn a save into an error. */
-async function discardUpload(image: string | null): Promise<void> {
-  const name = uploadName(image);
-  if (!name) return;
-  try {
-    await removeUpload(name);
-  } catch (error: unknown) {
-    console.error("[admin] could not remove photo", error);
-  }
-}
-
 async function savedState(post: NewsroomPost, version: number): Promise<PublishState> {
   refreshAfterChange();
   const article = postToArticle(post);
@@ -136,27 +88,40 @@ async function savedState(post: NewsroomPost, version: number): Promise<PublishS
 export async function publishStory(prev: PublishState, formData: FormData): Promise<PublishState> {
   const version = prev.version;
   if (!(await currentAdmin())) return { status: "error", version, message: "signedOut", fields: {} };
+  // Set when the story was saved as a draft first; publishing it removes the draft.
+  const draftId = text(formData, "draftId") || null;
+  if (draftId && !POST_ID.test(draftId)) return { status: "error", version, message: "draftGone", fields: {} };
 
   const form = await readStoryForm(formData);
   if (!form.ok) return { status: "error", version, message: "invalid", fields: form.fields };
 
   let upload: string | null = null;
   try {
+    const draft = draftId ? await getDraft(draftId) : null;
+    if (draftId && !draft) return { status: "error", version, message: "draftGone", fields: {} };
     upload = form.photo ? await saveUpload(form.photo) : null;
-    const post = await createPost(form.data, upload ?? (form.data.imageUrl || null));
+    const image = choosePhoto(formData, upload, form.data.imageUrl, draft?.image ?? null);
+    const post = draft ? await publishDraft(draft.id, form.data, image) : await createPost(form.data, image);
+    if (!post) {
+      // Published or deleted in another tab a moment ago.
+      await discardPhotos([upload]);
+      return { status: "error", version, message: "draftGone", fields: {} };
+    }
     // Saved: the story now uses the upload, so a later error must not delete it.
     upload = null;
+    if (draft) await discardPhotos(droppedPhotos(storyPhotos(draft), storyPhotos(post)));
     return await savedState(post, version);
   } catch (error: unknown) {
     console.error("[admin] publish failed", error);
-    await discardUpload(upload);
-    return { status: "error", version, message: "saveFailed", fields: {} };
+    await discardPhotos([upload]);
+    return { status: "error", version, message: needsSetup(error) ? "notReady" : "saveFailed", fields: {} };
   }
 }
 
 /**
- * Save changes to a published story. The photo is replaced by a new upload or
- * link, removed when asked, and otherwise kept. A replaced upload is deleted.
+ * Save changes to a published story. The main photo is replaced by a new upload
+ * or link, removed when asked, and otherwise kept. Uploads the story no longer
+ * shows, main or inside the text, are deleted.
  */
 export async function updateStory(prev: PublishState, formData: FormData): Promise<PublishState> {
   const version = prev.version;
@@ -172,20 +137,19 @@ export async function updateStory(prev: PublishState, formData: FormData): Promi
     const current = await getPost(id);
     if (!current) return { status: "error", version, message: "missing", fields: {} };
     upload = form.photo ? await saveUpload(form.photo) : null;
-    const keep = formData.get("removePhoto") === "on" ? null : current.image;
-    const post = await updatePost(id, form.data, upload ?? (form.data.imageUrl || keep));
+    const post = await updatePost(id, form.data, choosePhoto(formData, upload, form.data.imageUrl, current.image));
     if (!post) {
       // Deleted while the admin was editing.
-      await discardUpload(upload);
+      await discardPhotos([upload]);
       return { status: "error", version, message: "missing", fields: {} };
     }
     upload = null;
-    if (post.image !== current.image) await discardUpload(current.image);
+    await discardPhotos(droppedPhotos(storyPhotos(current), storyPhotos(post)));
     return await savedState(post, version);
   } catch (error: unknown) {
     console.error("[admin] update failed", error);
-    await discardUpload(upload);
-    return { status: "error", version, message: "saveFailed", fields: {} };
+    await discardPhotos([upload]);
+    return { status: "error", version, message: needsSetup(error) ? "notReady" : "saveFailed", fields: {} };
   }
 }
 
@@ -254,8 +218,6 @@ function refreshAfterChange(): void {
 export interface DeleteResult {
   ok: boolean;
 }
-
-const POST_ID = /^[0-9a-f]{10}$/;
 
 export async function deleteStory(id: unknown): Promise<DeleteResult> {
   if (!(await currentAdmin())) redirect(LOGIN_PAGE);

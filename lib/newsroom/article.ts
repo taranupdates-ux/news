@@ -1,6 +1,6 @@
 import { articlePath, siteUrl } from "@/lib/format";
 import { getDictionary, type Locale } from "@/lib/i18n";
-import { slugify } from "@/lib/parse";
+import { headlineSlug, slugWithId } from "@/lib/slug";
 import { scriptLanguage } from "@/lib/script";
 import type { Article } from "@/lib/types";
 import type { NewsroomPost } from "./schema";
@@ -16,7 +16,7 @@ function writtenIn(post: NewsroomPost): Locale {
 
 /** Present a newsroom story in the same shape as feed stories, credited to the site itself. */
 export function postToArticle(post: NewsroomPost): Article {
-  const slug = slugify(post.title, post.id);
+  const slug = slugWithId(post.slug || headlineSlug(post.title), post.id);
   const lang = writtenIn(post);
   return {
     id: post.id,

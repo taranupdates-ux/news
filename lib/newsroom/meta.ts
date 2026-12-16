@@ -1,7 +1,7 @@
 import { articlePath } from "@/lib/format";
 import { INTL_LOCALE, LOCALES, type Locale } from "@/lib/i18n";
 import type { Article } from "@/lib/types";
-import { cleanLine } from "./schema";
+import { cleanLine } from "./text";
 
 /** Search engines cut descriptions at about this length. */
 const DESCRIPTION_MAX = 180;

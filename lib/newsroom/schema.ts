@@ -1,9 +1,14 @@
 import { z } from "zod";
-import { CATEGORIES, LOCALES } from "@/lib/i18n";
+import { CATEGORIES, DEFAULT_LOCALE, LOCALES } from "@/lib/i18n";
+import { customSlug } from "@/lib/slug";
+import { bodyText } from "./body";
+import { uploadName } from "./photo";
+import { cleanLine, cleanText } from "./text";
 
 /** Character limits shared by the form (counters, maxLength) and the server check. */
 export const LIMITS = {
   title: { min: 12, max: 160 },
+  slug: { max: 80 },
   summary: { min: 40, max: 400 },
   body: { min: 150, max: 20_000 },
   author: { min: 2, max: 80 },
@@ -16,29 +21,7 @@ export type ImageType = "jpg" | "png" | "webp";
 export const IMAGE_MIME: Record<ImageType, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
 
 /** Field names double as error keys, so the form can show a translated message per field. */
-export type PostField = "lang" | "category" | "title" | "summary" | "body" | "author" | "imageUrl" | "imageFile";
-
-// Control characters other than tab and newline never belong in a story.
-const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
-
-/** One line of text: no control characters, single spaces. */
-export function cleanLine(value: string): string {
-  return value.replace(CONTROL_CHARS, "").replace(/\s+/g, " ").trim();
-}
-
-/** Multi-line text: normalised newlines, no trailing spaces, at most one blank line in a row. */
-export function cleanText(value: string): string {
-  return value
-    .replace(/\r\n?/g, "\n")
-    .replace(CONTROL_CHARS, "")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-/** Upload file names are a random UUID plus the detected type. */
-export const UPLOAD_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/;
-const UPLOAD_PATH = new RegExp(`^/media/${UPLOAD_NAME.source.slice(1)}`);
+export type PostField = "lang" | "category" | "title" | "slug" | "summary" | "body" | "author" | "imageUrl" | "imageFile";
 
 function isHttpsUrl(value: string): boolean {
   try {
@@ -51,34 +34,65 @@ function isHttpsUrl(value: string): boolean {
 const line = (key: PostField, min: number, max: number) =>
   z.string(key).transform(cleanLine).pipe(z.string().min(min, key).max(max, key));
 
+const imageUrlSchema = z
+  .string("imageUrl")
+  .transform((v) => v.trim())
+  .pipe(z.string().max(LIMITS.imageUrl.max, "imageUrl").refine((v) => v === "" || isHttpsUrl(v), "imageUrl"));
+
+/** The words of the story's address. Empty means: make them from the headline. */
+const slugSchema = line("slug", 0, LIMITS.slug.max).transform(customSlug);
+
 export const postInputSchema = z.object({
   lang: z.enum(LOCALES, "lang"),
   category: z.enum(CATEGORIES, "category"),
   title: line("title", LIMITS.title.min, LIMITS.title.max),
+  slug: slugSchema,
   summary: line("summary", LIMITS.summary.min, LIMITS.summary.max),
-  body: z.string("body").transform(cleanText).pipe(z.string().min(LIMITS.body.min, "body").max(LIMITS.body.max, "body")),
+  body: z
+    .string("body")
+    .transform(cleanText)
+    // Photos inside the story don't count towards its minimum length.
+    .pipe(z.string().max(LIMITS.body.max, "body").refine((v) => bodyText(v).length >= LIMITS.body.min, "body")),
   author: line("author", LIMITS.author.min, LIMITS.author.max),
-  imageUrl: z
-    .string("imageUrl")
-    .transform((v) => v.trim())
-    .pipe(z.string().max(LIMITS.imageUrl.max, "imageUrl").refine((v) => v === "" || isHttpsUrl(v), "imageUrl")),
+  imageUrl: imageUrlSchema,
 });
 
 export type PostInput = z.infer<typeof postInputSchema>;
 
-export type ParseResult = { ok: true; data: PostInput } | { ok: false; errors: Partial<Record<PostField, PostField>> };
+/** An unfinished story: every field may be empty, but none may be longer than a story allows. */
+export const draftInputSchema = z.object({
+  lang: z.enum(LOCALES, "lang").default(DEFAULT_LOCALE),
+  category: z.preprocess((v) => v || null, z.enum(CATEGORIES, "category").nullable()),
+  title: line("title", 0, LIMITS.title.max),
+  slug: slugSchema,
+  summary: line("summary", 0, LIMITS.summary.max),
+  body: z.string("body").transform(cleanText).pipe(z.string().max(LIMITS.body.max, "body")),
+  author: line("author", 0, LIMITS.author.max),
+  imageUrl: imageUrlSchema,
+});
 
-/** Validate the text fields of the publish form. Each failing field maps to its own error key. */
-export function parsePostInput(raw: Record<string, unknown>): ParseResult {
-  const result = postInputSchema.safeParse(raw);
+export type DraftInput = z.infer<typeof draftInputSchema>;
+
+export type FieldErrors = Partial<Record<PostField, PostField>>;
+export type ParseResult<T> = { ok: true; data: T } | { ok: false; errors: FieldErrors };
+
+/** Each failing field maps to its own error key. */
+function parseFields<T>(schema: z.ZodType<T>, raw: Record<string, unknown>): ParseResult<T> {
+  const result = schema.safeParse(raw);
   if (result.success) return { ok: true, data: result.data };
-  const errors: Partial<Record<PostField, PostField>> = {};
+  const errors: FieldErrors = {};
   for (const issue of result.error.issues) {
     const field = issue.path[0];
     if (typeof field === "string" && field in postInputSchema.shape) errors[field as PostField] = field as PostField;
   }
   return { ok: false, errors };
 }
+
+/** Validate the text fields of the publish form. */
+export const parsePostInput = (raw: Record<string, unknown>): ParseResult<PostInput> => parseFields(postInputSchema, raw);
+
+/** Validate the same fields for a draft. */
+export const parseDraftInput = (raw: Record<string, unknown>): ParseResult<DraftInput> => parseFields(draftInputSchema, raw);
 
 /** Identify an uploaded photo by its first bytes. Returns null for anything that isn't JPG, PNG or WebP. */
 export function detectImageType(bytes: Uint8Array): ImageType | null {
@@ -94,21 +108,49 @@ export function detectImageType(bytes: Uint8Array): ImageType | null {
   return null;
 }
 
+/** The id of a story or a draft. */
+export const POST_ID = /^[0-9a-f]{10}$/;
+
+// Checked on read too, so a hand-edited row can't slip a javascript: or data: URL into pages.
+const storedImage = z
+  .string()
+  .refine((v) => uploadName(v) !== null || isHttpsUrl(v))
+  .nullable();
+// Null on a database that has no slug column yet.
+const storedSlug = z
+  .string()
+  .nullish()
+  .transform((v) => customSlug(v ?? ""));
+const storedTime = z.string().refine((v) => !Number.isNaN(Date.parse(v)));
+
 /** A story as stored in the database. */
 export const storedPostSchema = z.object({
-  id: z.string().regex(/^[0-9a-f]{10}$/),
+  id: z.string().regex(POST_ID),
   lang: z.enum(LOCALES),
   category: z.enum(CATEGORIES),
   title: z.string().min(1),
+  slug: storedSlug,
   summary: z.string(),
   body: z.string(),
   author: z.string(),
-  // Checked on read too, so a hand-edited file can't slip a javascript: or data: URL into pages.
-  image: z
-    .string()
-    .refine((v) => UPLOAD_PATH.test(v) || isHttpsUrl(v))
-    .nullable(),
-  publishedAt: z.string().refine((v) => !Number.isNaN(Date.parse(v))),
+  image: storedImage,
+  publishedAt: storedTime,
 });
 
 export type NewsroomPost = z.infer<typeof storedPostSchema>;
+
+/** An unpublished story as stored in the database. */
+export const storedDraftSchema = z.object({
+  id: z.string().regex(POST_ID),
+  lang: z.enum(LOCALES),
+  category: z.enum(CATEGORIES).nullable(),
+  title: z.string(),
+  slug: storedSlug,
+  summary: z.string(),
+  body: z.string(),
+  author: z.string(),
+  image: storedImage,
+  updatedAt: storedTime,
+});
+
+export type NewsroomDraft = z.infer<typeof storedDraftSchema>;

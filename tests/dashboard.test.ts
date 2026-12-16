@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   metaOverridesFor: vi.fn(async () => ({})),
   getPost: vi.fn(),
   updatePost: vi.fn(),
-  removeUpload: vi.fn(),
+  discardPhotos: vi.fn(),
+  publishDraft: vi.fn(),
   saveUpload: vi.fn(),
   deletePost: vi.fn(),
   revalidatePath: vi.fn(),
@@ -34,9 +35,9 @@ vi.mock("@/lib/newsroom/store", () => ({
   getPost: mocks.getPost,
   updatePost: mocks.updatePost,
   deletePost: mocks.deletePost,
-  MEDIA_PREFIX: "/media/",
   POSTS_TAG: "newsroom-posts",
-  removeUpload: mocks.removeUpload,
+  discardPhotos: mocks.discardPhotos,
+  publishDraft: mocks.publishDraft,
   saveUpload: mocks.saveUpload,
 }));
 
@@ -54,6 +55,7 @@ function post(id: string, daysAgo: number, overrides: Partial<NewsroomPost> = {}
     lang: "en",
     category: "news",
     title: `Story ${id}`,
+    slug: "",
     summary: "",
     body: "",
     author: "Desk",
@@ -239,7 +241,7 @@ describe("publishStory action", () => {
     const result = await updateStory({ status: "idle", version: 4 }, edit());
     expect(mocks.updatePost).toHaveBeenCalledWith("abcdef0123", expect.objectContaining({ lang: "pa", category: "sports" }), OLD_UPLOAD);
     expect(result).toMatchObject({ status: "success", version: 5, title: punjabi.title });
-    expect(mocks.removeUpload).not.toHaveBeenCalled();
+    expect(mocks.discardPhotos).toHaveBeenCalledWith([]);
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/[lang]", "layout");
   });
 
@@ -251,7 +253,16 @@ describe("publishStory action", () => {
     data.set("imageFile", new File([PNG], "new.png", { type: "image/png" }));
     await updateStory({ status: "idle", version: 0 }, data);
     expect(mocks.updatePost).toHaveBeenCalledWith("abcdef0123", expect.anything(), NEW_UPLOAD);
-    expect(mocks.removeUpload).toHaveBeenCalledWith(OLD_UPLOAD.slice("/media/".length));
+    expect(mocks.discardPhotos).toHaveBeenCalledWith([OLD_UPLOAD]);
+  });
+
+  it("deletes photos taken out of the story text, and keeps the ones still in it", async () => {
+    const kept = "/media/22222222-2222-2222-2222-222222222222.jpg";
+    const removed = "/media/33333333-3333-3333-3333-333333333333.jpg";
+    mocks.getPost.mockResolvedValue(post("abcdef0123", 3, { body: `One\n\n![](${kept})\n\nTwo\n\n![](${removed})` }));
+    mocks.updatePost.mockImplementation(async (_id: string, input: object, image: string | null) => ({ ...saved(input, image), ...input }));
+    await updateStory({ status: "idle", version: 0 }, edit({ body: `${punjabi.body}\n\n![](${kept})` }));
+    expect(mocks.discardPhotos).toHaveBeenCalledWith([removed]);
   });
 
   it("removes the photo when asked", async () => {
@@ -268,7 +279,7 @@ describe("publishStory action", () => {
     const data = edit();
     data.set("imageFile", new File([PNG], "new.png", { type: "image/png" }));
     expect(await updateStory({ status: "idle", version: 0 }, data)).toMatchObject({ status: "error", message: "missing" });
-    expect(mocks.removeUpload).toHaveBeenCalledWith(NEW_UPLOAD.slice("/media/".length));
+    expect(mocks.discardPhotos).toHaveBeenCalledWith([NEW_UPLOAD]);
   });
 
   it("refuses an edit with a bad id or when signed out, without touching the database", async () => {

@@ -102,6 +102,10 @@
  * carry the brand still opt into the display face with .headline.
  * Unlayered on purpose: it has to beat the reader site's body font rule.
  */
+/* The story preview shows the reader site's type instead. */
+.site-preview {
+  font-family: var(--display-stack);
+}
 body.admin-ui {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }

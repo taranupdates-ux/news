@@ -21,12 +21,32 @@ CREATE TABLE IF NOT EXISTS posts (
   published_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS posts_published_at_idx ON posts (published_at DESC);
+-- The address words the admin chose. Empty means they come from the headline.
+-- No need to be unique: the story's id always follows them in the address.
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS slug text NOT NULL DEFAULT '';
 
 -- Allowed sections. Dropped and re-added on every run so a new section
 -- (Technology was added later) reaches databases created before it.
 ALTER TABLE posts DROP CONSTRAINT IF EXISTS posts_category_check;
 ALTER TABLE posts ADD CONSTRAINT posts_category_check
   CHECK (category IN ('news', 'sports', 'entertainment', 'technology', 'digital-play'));
+
+-- Unfinished stories. Kept apart from posts, so nothing that reads published
+-- stories can ever show one. Any field may still be empty.
+CREATE TABLE IF NOT EXISTS drafts (
+  id         char(10) PRIMARY KEY,
+  lang       text NOT NULL CHECK (lang IN ('en', 'hi', 'pa')),
+  category   text,
+  title      text NOT NULL,
+  summary    text NOT NULL,
+  body       text NOT NULL,
+  author     text NOT NULL,
+  image      text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS drafts_updated_at_idx ON drafts (updated_at DESC);
+ALTER TABLE drafts ADD COLUMN IF NOT EXISTS slug text NOT NULL DEFAULT '';
 
 -- Search and share text the admin wrote for one edition of a story, in place
 -- of the automatic headline and summary. A missing row or a null field means

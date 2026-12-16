@@ -54,18 +54,21 @@
   }
 }
 
-html {
+html,
+.site-preview {
   --display-stack: var(--font-anek-latin), "Arial Narrow", system-ui, sans-serif;
   --body-stack: var(--font-newsreader), Georgia, serif;
+}
+html {
   color: var(--color-ink);
   background: var(--color-paper);
   -webkit-text-size-adjust: 100%;
 }
-html[lang="hi"] {
+:is(html, .site-preview)[lang="hi"] {
   --display-stack: var(--font-anek-deva), var(--font-anek-latin), "Noto Sans Devanagari", system-ui, sans-serif;
   --body-stack: var(--font-tiro-deva), var(--font-newsreader), "Noto Serif Devanagari", serif;
 }
-html[lang="pa"] {
+:is(html, .site-preview)[lang="pa"] {
   --display-stack: var(--font-anek-guru), var(--font-anek-latin), "Noto Sans Gurmukhi", system-ui, sans-serif;
   --body-stack: var(--font-tiro-guru), var(--font-newsreader), "Noto Serif Gurmukhi", serif;
 }
@@ -77,22 +80,22 @@ body {
 }
 
 /* Indic scripts need taller lines for matras and vowel signs. */
-html[lang="hi"] .leading-tight,
-html[lang="pa"] .leading-tight {
+:is(html, .site-preview)[lang="hi"] .leading-tight,
+:is(html, .site-preview)[lang="pa"] .leading-tight {
   line-height: 1.32;
 }
-html[lang="hi"] .leading-snug,
-html[lang="pa"] .leading-snug {
+:is(html, .site-preview)[lang="hi"] .leading-snug,
+:is(html, .site-preview)[lang="pa"] .leading-snug {
   line-height: 1.45;
 }
 /* Unlayered, so these beat Tailwind's leading-* utilities for Indic display type. */
-html[lang="hi"] :is(.headline, .headline-tight),
-html[lang="pa"] :is(.headline, .headline-tight) {
+:is(html, .site-preview)[lang="hi"] :is(.headline, .headline-tight),
+:is(html, .site-preview)[lang="pa"] :is(.headline, .headline-tight) {
   line-height: 1.28;
   padding-top: 0.06em;
 }
-html[lang="hi"] .headline-tight.leading-none,
-html[lang="pa"] .headline-tight.leading-none {
+:is(html, .site-preview)[lang="hi"] .headline-tight.leading-none,
+:is(html, .site-preview)[lang="pa"] .headline-tight.leading-none {
   line-height: 1.15;
 }
 

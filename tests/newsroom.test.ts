@@ -7,8 +7,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const fake = vi.hoisted(() => {
   type Row = Record<string, unknown>;
-  const state = { posts: [] as Row[], media: new Map<string, { mime: string; data: string }>(), meta: new Map<string, Row>() };
-  const POST_KEYS = ["id", "lang", "category", "title", "summary", "body", "author", "image", "published_at"];
+  const state = { posts: [] as Row[], drafts: [] as Row[], media: new Map<string, { mime: string; data: string }>(), meta: new Map<string, Row>() };
+  const STORY_KEYS = ["id", "lang", "category", "title", "summary", "body", "author", "image", "slug"];
+  const POST_KEYS = [...STORY_KEYS, "published_at"];
+  const DRAFT_KEYS = [...STORY_KEYS, "updated_at"];
+  const take = (rows: Row[], id: unknown) => {
+    const index = rows.findIndex((r) => r.id === id);
+    return index < 0 ? [] : rows.splice(index, 1);
+  };
 
   async function query(text: string, params: unknown[] = []): Promise<Row[]> {
     const sql = text.replace(/\s+/g, " ").trim();
@@ -25,13 +31,30 @@ const fake = vi.hoisted(() => {
       });
       return [];
     }
+    if (sql.startsWith("WITH taken AS (DELETE FROM drafts")) {
+      if (!take(state.drafts, params[10]).length) return [];
+      const row = Object.fromEntries(POST_KEYS.map((key, i) => [key, params[i]]));
+      state.posts.push(row);
+      return [row];
+    }
+    if (sql.startsWith("INSERT INTO drafts")) {
+      take(state.drafts, params[0]);
+      const row = Object.fromEntries(DRAFT_KEYS.map((key, i) => [key, params[i]]));
+      state.drafts.push(row);
+      return [row];
+    }
+    if (sql.startsWith("DELETE FROM drafts")) return take(state.drafts, params[0]);
+    if (sql.startsWith("SELECT") && sql.includes("FROM drafts WHERE id")) return state.drafts.filter((d) => d.id === params[0]);
+    if (sql.startsWith("SELECT") && sql.includes("FROM drafts")) {
+      return [...state.drafts].sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+    }
     if (sql.startsWith("SELECT") && sql.includes("FROM posts WHERE id")) {
       return state.posts.filter((p) => p.id === params[0]);
     }
     if (sql.startsWith("UPDATE posts")) {
       const row = state.posts.find((p) => p.id === params[0]);
       if (!row) return [];
-      ["lang", "category", "title", "summary", "body", "author", "image"].forEach((key, i) => (row[key] = params[i + 1]));
+      ["lang", "category", "title", "summary", "body", "author", "image", "slug"].forEach((key, i) => (row[key] = params[i + 1]));
       return [row];
     }
     if (sql.startsWith("SELECT") && sql.includes("FROM posts")) {
@@ -43,14 +66,15 @@ const fake = vi.hoisted(() => {
       return [row];
     }
     if (sql.startsWith("DELETE FROM posts")) {
-      const index = state.posts.findIndex((p) => p.id === params[0]);
-      return index < 0 ? [] : state.posts.splice(index, 1);
+      return take(state.posts, params[0]);
     }
     if (sql.startsWith("INSERT INTO media")) {
       state.media.set(String(params[0]), { mime: String(params[1]), data: String(params[2]) });
       return [];
     }
     if (sql.startsWith("DELETE FROM media")) {
+      const used = [...state.posts, ...state.drafts].some((r) => r.image === params[1] || String(r.body).includes(String(params[1])));
+      if (used) return [];
       state.media.delete(String(params[0]));
       return [];
     }
@@ -76,14 +100,17 @@ import { getArticle, getNewsroomArticles } from "../lib/news";
 import { postToArticle } from "../lib/newsroom/article";
 import { parseMetaForm, storyMeta } from "../lib/newsroom/meta";
 import { metaOverridesFor, readMetaOverrides, saveMetaOverrides } from "../lib/newsroom/meta-store";
-import { cleanText, detectImageType, parsePostInput, type PostInput } from "../lib/newsroom/schema";
-import { createPost, deletePost, getPost, listPosts, readUpload, saveUpload, updatePost } from "../lib/newsroom/store";
+import { detectImageType, parsePostInput, type PostInput } from "../lib/newsroom/schema";
+import { cleanText } from "../lib/newsroom/text";
+import { getDraft, listDrafts, putDraft, removeDraft } from "../lib/newsroom/draft-store";
+import { createPost, deletePost, getPost, listPosts, publishDraft, readUpload, saveUpload, updatePost } from "../lib/newsroom/store";
 import { idFromSlug } from "../lib/parse";
 
 const validInput = {
   lang: "pa",
   category: "news",
   title: "  Ludhiana   gets a new bus terminal  ",
+  slug: "",
   summary: "The city opened a bus terminal with 40 bays on Friday, replacing the old stand near the clock tower.",
   body: "The terminal took two years to build.\r\n\r\n\r\nIt has waiting halls, a ticket office and parking for 300 cars. Officials said buses will start running from Monday morning.",
   author: "Harpreet Kaur",
@@ -99,6 +126,18 @@ describe("parsePostInput", () => {
     expect(result.data.body).toBe(
       "The terminal took two years to build.\n\nIt has waiting halls, a ticket office and parking for 300 cars. Officials said buses will start running from Monday morning.",
     );
+  });
+
+  it("turns whatever is typed as the address into safe words", () => {
+    const slug = (value: string) => {
+      const result = parsePostInput({ ...validInput, slug: value });
+      return result.ok ? result.data.slug : result.errors;
+    };
+    expect(slug("  Ludhiana Bus  Terminal 2026! ")).toBe("ludhiana-bus-terminal-2026");
+    expect(slug("../admin/login?x=1")).toBe("admin-login-x-1");
+    expect(slug("ਨਵਾਂ ਬੱਸ ਅੱਡਾ")).toBe("ਨਵਾਂ-ਬੱਸ-ਅੱਡਾ");
+    expect(slug("!!!")).toBe("");
+    expect(slug("a".repeat(81))).toEqual({ slug: "slug" });
   });
 
   it("accepts each of the five sections", () => {
@@ -225,6 +264,7 @@ describe("newsroom store", () => {
 
   beforeEach(() => {
     fake.state.posts.length = 0;
+    fake.state.drafts.length = 0;
     fake.state.media.clear();
   });
 
@@ -249,6 +289,64 @@ describe("newsroom store", () => {
     expect(await listPosts()).toEqual([]);
     expect(fake.state.media.size).toBe(0);
     expect(await deletePost(post.id)).toBeNull();
+  });
+
+  const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+
+  it("deletes the photos inside a story with it, except one another story still shows", async () => {
+    const [own, shared] = [await saveUpload(JPG), await saveUpload(JPG)];
+    const body = (...photos: string[]) => [validInput.body, ...photos.map((p) => `![](${p})`)].join("\n\n");
+    const first = await createPost(input({ body: body(own, shared) }));
+    await createPost(input({ body: body(shared) }));
+    await deletePost(first.id);
+    expect([...fake.state.media.keys()]).toEqual([shared.slice("/media/".length)]);
+  });
+
+  const unfinished = { lang: "pa" as const, category: null, title: "Half a headl", slug: "", summary: "", body: "", author: "", imageUrl: "" };
+
+  it("keeps drafts out of everything readers see", async () => {
+    const draft = await putDraft(null, unfinished, null);
+    expect(await listDrafts()).toEqual([draft]);
+    expect(await listPosts()).toEqual([]);
+    expect(await getNewsroomArticles()).toEqual([]);
+    expect(await getPost(draft.id)).toBeNull();
+  });
+
+  it("saves a draft again under the same id", async () => {
+    const draft = await putDraft(null, unfinished, null, new Date("2026-12-01T00:00:00Z"));
+    const again = await putDraft(draft.id, { ...unfinished, category: "sports", summary: "More" }, null, new Date("2026-12-02T00:00:00Z"));
+    expect(again).toMatchObject({ id: draft.id, category: "sports", summary: "More", updatedAt: "2026-12-02T00:00:00.000Z" });
+    expect(await listDrafts()).toHaveLength(1);
+  });
+
+  it("publishes a draft once: it becomes a story and leaves the drafts, photo and all", async () => {
+    const image = await saveUpload(JPG);
+    const draft = await putDraft(null, unfinished, image);
+    const post = await publishDraft(draft.id, input(), image);
+    expect((await listPosts()).map((p) => p.id)).toEqual([post?.id]);
+    expect(await getDraft(draft.id)).toBeNull();
+    expect(fake.state.media.size).toBe(1);
+    expect(await publishDraft(draft.id, input(), image)).toBeNull();
+    expect(await listPosts()).toHaveLength(1);
+  });
+
+  it("deletes a draft with its photo", async () => {
+    const draft = await putDraft(null, unfinished, await saveUpload(JPG));
+    await removeDraft(draft.id);
+    expect(await listDrafts()).toEqual([]);
+    expect(fake.state.media.size).toBe(0);
+  });
+
+  it("still deletes photos on a database without the drafts table", async () => {
+    const post = await createPost(input(), await saveUpload(JPG));
+    const real = fake.query;
+    const spy = vi.spyOn(fake, "query").mockImplementation(async (text, params) => {
+      if (text.includes("FROM drafts")) throw Object.assign(new Error('relation "drafts" does not exist'), { code: "42P01" });
+      return real(text, params);
+    });
+    await deletePost(post.id);
+    spy.mockRestore();
+    expect(fake.state.media.size).toBe(0);
   });
 
   it("refuses uploads that are not pictures", async () => {
@@ -280,6 +378,32 @@ describe("newsroom store", () => {
     expect(article.source).toBe("ਤਰਨ ਅੱਪਡੇਟਸ");
     expect(idFromSlug(article.slug)).toBe(post.id);
     expect(article.link).toContain(`/pa/news/`);
+  });
+
+  it("uses the address the admin chose, and still finds the story after it changes", async () => {
+    const post = await createPost(input({ slug: "ludhiana-bus-terminal" }));
+    const before = postToArticle(post).slug;
+    expect(before).toBe(`ludhiana-bus-terminal-${post.id}`);
+    const moved = await updatePost(post.id, input({ slug: "new-terminal" }), null);
+    if (!moved) throw new Error("story is gone");
+    expect(postToArticle(moved).slug).toBe(`new-terminal-${post.id}`);
+    // Readers are served by the id, so the link shared first still opens the story.
+    expect(idFromSlug(before)).toBe(post.id);
+    // Emptied again, the address comes from the headline.
+    const auto = await updatePost(post.id, input(), null);
+    expect(auto && postToArticle(auto).slug).toBe(`ludhiana-gets-a-new-bus-terminal-${post.id}`);
+  });
+
+  it("keeps the chosen address in a draft and when it is published", async () => {
+    const draft = await putDraft(null, { ...unfinished, slug: "bus-terminal" }, null);
+    expect((await getDraft(draft.id))?.slug).toBe("bus-terminal");
+    expect((await publishDraft(draft.id, input({ slug: draft.slug }), null))?.slug).toBe("bus-terminal");
+  });
+
+  it("reads stories from a database without the slug column, and cleans a hand-edited one", async () => {
+    const row = { id: "abcdef0123", lang: "en", category: "news", title: "Old story", summary: "", body: "", author: "", image: null, published_at: "2026-12-01T00:00:00Z" };
+    fake.state.posts.push({ ...row, slug: null }, { ...row, id: "abcdef0124", slug: "a/b?c" });
+    expect((await listPosts()).map((p) => postToArticle(p).slug)).toEqual(["old-story-abcdef0123", "a-b-c-abcdef0124"]);
   });
 
   it("serves a Punjabi story to readers straight from the database, in Punjabi", async () => {

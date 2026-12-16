@@ -2,15 +2,16 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ExternalLink } from "lucide-react";
 import { Breadcrumbs } from "@/components/news/breadcrumbs";
-import { NewsImage, TimeAgo } from "@/components/news/client-bits";
 import { JsonLd } from "@/components/news/json-ld";
 import { Kicker, RiverMark } from "@/components/news/primitives";
 import { StoryRow, StoryTile } from "@/components/news/stories";
-import { articlePath, formatDate, siteUrl } from "@/lib/format";
+import { StoryBody, StoryHeader, StoryPhoto } from "@/components/news/story-view";
+import { articlePath, siteUrl } from "@/lib/format";
 import { localePath, fill, getDictionary, INTL_LOCALE, isLocale, LOCALES, type Locale } from "@/lib/i18n";
 import { getAllArticles, getArticle, getSection } from "@/lib/news";
 import { localizeGroups, localizeHeadlines, localizeStories } from "@/lib/translate/articles";
 import { absoluteImage } from "@/lib/newsroom/article";
+import { parseBody, type BodyBlock } from "@/lib/newsroom/body";
 import { ogLocale, storyMeta, type MetaOverrides, type StoryMeta } from "@/lib/newsroom/meta";
 import { metaOverridesFor } from "@/lib/newsroom/meta-store";
 import { idFromSlug } from "@/lib/parse";
@@ -46,14 +47,11 @@ async function load(lang: string, slug: string): Promise<Loaded | null> {
   return { lang, article, original, meta: storyMeta(article, custom[lang]) };
 }
 
-/** "The Indian Express" → "IE", "BBC Punjabi" → "BP". */
-function initials(source: string): string {
-  const words = source.split(/\s+/).filter((w) => w && w.toLowerCase() !== "the");
-  return words
-    .slice(0, 2)
-    .map((w) => [...w][0] ?? "")
-    .join("")
-    .toUpperCase();
+/** A feed story has only the publisher's summary: its first paragraph leads when there are more. */
+function feedText(summary: string): { standfirst: string | null; body: BodyBlock[] } {
+  const paragraphs = summary.split("\n").filter(Boolean);
+  const [standfirst, rest] = paragraphs.length > 1 ? [paragraphs[0], paragraphs.slice(1)] : [null, paragraphs];
+  return { standfirst, body: rest.map((text) => ({ type: "text", text })) };
 }
 
 export async function generateMetadata({ params }: PageProps<"/[lang]/news/[slug]">): Promise<Metadata> {
@@ -113,12 +111,7 @@ export default async function StoryPage({ params }: PageProps<"/[lang]/news/[slu
   const url = `${base}${articlePath(lang, article.slug)}`;
   // Newsroom stories carry their full text; feed stories only have the publisher's summary.
   const own = article.origin === "newsroom";
-  const paragraphs = article.summary.split("\n").filter(Boolean);
-  const [standfirst, ...body] = own
-    ? [article.summary, ...(article.body ?? "").split(/\n+/).filter(Boolean)]
-    : paragraphs.length > 1
-      ? paragraphs
-      : [null, ...paragraphs];
+  const { standfirst, body } = own ? { standfirst: article.summary, body: parseBody(article.body ?? "") } : feedText(article.summary);
   const image = absoluteImage(article.image);
 
   return (
@@ -156,48 +149,20 @@ export default async function StoryPage({ params }: PageProps<"/[lang]/news/[slu
         <article className="lg:col-span-8">
           <Breadcrumbs items={[{ label: dict.ui.home, href: localePath(lang) }, { label: category.label, href: localePath(lang, `/${article.category}`) }]} />
 
-          <header className="mt-8">
-            <Kicker lang={lang} category={article.category} dict={dict} />
-            <h1 className="headline-tight mt-3 text-[2.1rem] leading-[1.05] sm:text-5xl lg:text-[3.6rem]">{article.title}</h1>
-            {standfirst ? <p className="mt-5 max-w-[60ch] font-body text-xl leading-relaxed text-ink/80 sm:text-[1.4rem]">{standfirst}</p> : null}
-
-            <div className="mt-6 border-y border-rule py-4">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center bg-ink text-lg font-semibold text-mustard" aria-hidden>
-                  {initials(article.source)}
-                </span>
-                <div className="text-sm leading-snug">
-                  <p className="font-semibold text-ink">
-                    {article.source}
-                    {article.author ? <span className="font-normal text-slate"> / {article.author}</span> : null}
-                  </p>
-                  <p className="text-slate">
-                    {dict.ui.published} <time dateTime={article.publishedAt}>{formatDate(article.publishedAt, lang, true)}</time>
-                    <span className="ml-2">(<TimeAgo iso={article.publishedAt} lang={lang} />)</span>
-                  </p>
-                </div>
-              </div>
-            </div>
+          <StoryHeader
+            article={article}
+            lang={lang}
+            dict={dict}
+            standfirst={standfirst}
+            kicker={<Kicker lang={lang} category={article.category} dict={dict} />}
+          >
             {/* Left out on the story's own edition, and when translation failed and the page is still in the original language. */}
             {article.title === original.title ? null : (
               <p className="mt-3 text-sm text-slate">{fill(dict.ui.translatedNote, { language: dict.ui.writtenIn[original.lang] })}</p>
             )}
-          </header>
-
-          {article.image ? (
-            <figure className="mt-8">
-              <NewsImage src={article.image} alt={article.title} source={article.source} priority className="aspect-[16/9] rounded-[3px]" />
-              <figcaption className="mt-2 text-sm text-slate">{fill(dict.ui.imageCredit, { source: article.source })}</figcaption>
-            </figure>
-          ) : null}
-
-          <div className="prose-news mt-8 max-w-[66ch] space-y-5 text-ink/90">
-            {body.map((p, i) => (
-              <p key={i} className={i === 0 && lang === "en" ? "first-letter:float-left first-letter:mr-2 first-letter:font-display first-letter:text-[3.4em] first-letter:font-bold first-letter:leading-[0.85] first-letter:text-crimson" : undefined}>
-                {p}
-              </p>
-            ))}
-          </div>
+          </StoryHeader>
+          <StoryPhoto article={article} dict={dict} />
+          <StoryBody blocks={body} lang={lang} />
 
           {own ? null : (
             <aside className="relative mt-10 overflow-hidden bg-ink p-6 text-white sm:p-8">

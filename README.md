@@ -51,10 +51,10 @@ The home page uses [Aceternity UI](https://ui.aceternity.com) components: News o
 | `app/[lang]/…` | Home, section pages, story pages (`/news/[slug]`), search, RSS |
 | `app/api/live` | JSON feed polled by the breaking ticker and live panel every 2 min |
 | `proxy.ts` | Serves English without a prefix (`/`, `/sports`; old `/en/…` links redirect), and sends Hindi/Punjabi readers from `/` to `/hi` or `/pa` |
-| `db/schema.sql`, `lib/db.ts` | Neon Postgres tables (admins, posts, post_meta, media, translations) and the connection |
+| `db/schema.sql`, `lib/db.ts` | Neon Postgres tables (admins, posts, drafts, post_meta, media, translations) and the connection |
 | `scripts/db-setup.mts` | `pnpm db:setup`: creates tables, upserts the admin, imports the old `data/` file store once (recorded in `setup_steps`, so deleted stories don't come back) |
 | `lib/admin/` | Admin accounts, scrypt password hashing, signed session cookies, dashboard figures |
-| `lib/newsroom/` | Story validation, the database store, per-edition meta tags (`meta.ts`), form copy |
+| `lib/newsroom/` | Story validation, the stories and drafts stores, photos inside a story (`body.ts`), per-edition meta tags (`meta.ts`), form copy |
 | `app/admin` | Admin sign-in (`/admin/login`); the dashboard pages are in `app/admin/(panel)` |
 | `components/admin/` | Dashboard sidebar, header, chart, story rows and the delete dialog |
 | `app/media/[file]` | Serves photos uploaded from the dashboard (stored in Neon) |
@@ -66,11 +66,18 @@ Only the admin can publish. There is no public link to the dashboard: go to **`/
 
 1. Create a [Neon](https://neon.tech) database and put its connection string in `.env.local` as `DATABASE_URL`. Also set `SESSION_SECRET` (32+ random characters), `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 2. Run `pnpm db:setup`. It creates the tables and the admin account (the password is stored as an scrypt hash). Run it again after changing `ADMIN_EMAIL` or `ADMIN_PASSWORD`; a password change signs out open sessions.
-3. Sign in at `/admin/login`. The dashboard has three pages, reached from the sidebar:
+3. Sign in at `/admin/login`. The dashboard has four pages, reached from the sidebar:
    - **Overview** (`/admin`): totals, stories this week, stories per language, a weekly publishing chart by language, each section's share, and the latest stories.
    - **Write a story** (`/admin/publish`): pick the language you are writing in (English, हिन्दी or ਪੰਜਾਬੀ) and the section, write the headline, summary, story and reporter name, and add a photo (JPG, PNG or WebP up to 3 MB, or an `https://` link). After publishing, the page shows the story's title, description and address in each edition, as search engines and social apps will see them; publishing translates the story then, so the first readers don't wait.
-   - **Published stories** (`/admin/stories`): every story, filterable by section (the sidebar's section links open it filtered). **Edit** (`/admin/stories/<id>/edit`) opens the story in the same form: change its language, section, text, reporter or photo (replace it, or tick *Remove the photo*) and save. The story keeps its id and publish time, so old links still work even if the headline changes, and the other editions are translated again. Below the story, **Search and share text** sets each edition's own meta title and description (what search engines and social apps show), in place of the automatic translated headline and summary; an empty field stays automatic. This text is kept in the `post_meta` table, so run `pnpm db:setup` once to add it. **Delete** asks in a confirmation dialog first.
+     - **Add photo**, under the story box, puts a photo inside the story after the paragraph you were typing, with an optional caption (translated with the story). Add as many as you like, 3 MB each; they upload one at a time. In the database a photo is a line of the story text, `![caption](/media/<name>.jpg)` (`lib/newsroom/body.ts`).
+     - **Preview** shows the whole story page as readers will see it, without saving anything.
+     - **Web address (slug)** sets the words in the story's link, e.g. `ludhiana-bus-terminal` gives `/news/ludhiana-bus-terminal-<id>`. Spaces, capitals and symbols are tidied; left empty, the headline is used. The id stays at the end, because it is what finds the story: two stories can't clash, and links shared before a change keep opening it. It is kept in the `slug` column of `posts` and `drafts`, so run `pnpm db:setup` once before publishing with this version (reader pages work without it).
+     - **Save draft** keeps an unfinished story; only the headline, the summary or some text is needed.
+   - **Drafts** (`/admin/drafts`): unfinished stories, to continue, publish or delete. They are kept in their own `drafts` table, which no reader page touches, so run `pnpm db:setup` once to add it. Publishing a draft removes it from this list.
+   - **Published stories** (`/admin/stories`): every story, filterable by section (the sidebar's section links open it filtered). **Edit** (`/admin/stories/<id>/edit`) opens the story in the same form: change its language, section, text, reporter or photo (replace it, or tick *Remove the photo*) and save. The story keeps its id and publish time, so old links still work even if the headline or the web address changes, and the other editions are translated again. Below the story, **Search and share text** sets each edition's own meta title and description (what search engines and social apps show), in place of the automatic translated headline and summary; an empty field stays automatic. This text is kept in the `post_meta` table, so run `pnpm db:setup` once to add it. **Delete** asks in a confirmation dialog first.
 4. **Publish story** puts it on the front page of all three editions (translated for the two languages it wasn't written in), in its section, the ticker, the Latest feed, search, RSS and the sitemap. Publishing and deleting both take effect on the live site at once: the cached story list (`POSTS_TAG`) and every reader page are refreshed.
+
+Photos go when the last story or draft showing them is changed or deleted. One added to a story that was then never saved stays in the `media` table; to clear those out: `DELETE FROM media m WHERE created_at < now() - interval '7 days' AND NOT EXISTS (SELECT 1 FROM posts p WHERE strpos(concat(p.image, p.body), m.name) > 0) AND NOT EXISTS (SELECT 1 FROM drafts d WHERE strpos(concat(d.image, d.body), m.name) > 0);`
 
 Five wrong sign-ins from one address lock sign-in for 15 minutes. Sessions last 8 hours.
 

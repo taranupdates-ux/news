@@ -1,5 +1,6 @@
 import { articlePath, siteUrl } from "@/lib/format";
 import { getDictionary, type Locale } from "@/lib/i18n";
+import { bodyWords, withBodyWords } from "@/lib/newsroom/body";
 import type { Article } from "@/lib/types";
 import { translateTexts } from "./index";
 
@@ -55,8 +56,9 @@ export function localizeStories(articles: readonly Article[], lang: Locale): Pro
   return localize(
     articles,
     lang,
-    (a) => [a.title, a.summary, a.body ?? ""],
-    (a, [title, summary, body]) => ({ title, summary, body: a.body === undefined ? undefined : body }),
+    // Photos inside a story stay where they are; only their captions are translated.
+    (a) => [a.title, a.summary, bodyWords(a.body ?? "")],
+    (a, [title, summary, body]) => ({ title, summary, body: a.body === undefined ? undefined : withBodyWords(a.body, body) }),
   );
 }
 

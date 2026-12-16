@@ -1,4 +1,5 @@
 import type { Locale } from "@/lib/i18n";
+import type { PublishError } from "./form-state";
 import type { PostField } from "./schema";
 
 /** Interface text for the newsroom (kept apart from the reader dictionary in lib/i18n.ts). */
@@ -21,6 +22,12 @@ export interface NewsroomStrings {
   section: string;
   chooseSection: string;
   headline: string;
+  slug: string;
+  slugHint: string;
+  /** Before the live preview of the story's address. */
+  slugPreview: string;
+  /** Stands in the preview for the code a new story doesn't have yet. */
+  slugCode: string;
   summary: string;
   summaryHint: string;
   body: string;
@@ -59,6 +66,37 @@ export interface NewsroomStrings {
   metaSaving: string;
   metaSaved: string;
   metaTooLong: string;
+  /** Photos inside the story text. */
+  addPhoto: string;
+  addingPhoto: string;
+  addPhotoHint: string;
+  photoCaption: string;
+  bodyContinue: string;
+  /** Has an {n} placeholder. */
+  bodyPart: string;
+  /** The full-page preview. */
+  previewOpen: string;
+  previewTitle: string;
+  previewUnpublished: string;
+  previewUnsaved: string;
+  previewClose: string;
+  /** Unpublished stories. */
+  drafts: string;
+  draftsIntro: string;
+  noDrafts: string;
+  draftEditTitle: string;
+  draftEditIntro: string;
+  untitled: string;
+  saveDraft: string;
+  /** Has a {time} placeholder. */
+  draftSaved: string;
+  seeDrafts: string;
+  /** On the page of a draft that isn't there any more. */
+  draftGoneNote: string;
+  deleteDraftTitle: string;
+  /** Has a {title} placeholder for the draft's headline. */
+  deleteDraftDescription: string;
+  deleteDraftFailed: string;
   preview: string;
   previewEmpty: string;
   previewNote: string;
@@ -71,7 +109,7 @@ export interface NewsroomStrings {
   cancel: string;
   deleting: string;
   deleteFailed: string;
-  errors: Record<PostField | "invalid" | "saveFailed" | "signedOut" | "missing", string>;
+  errors: Record<PostField | PublishError, string>;
 }
 
 const en: NewsroomStrings = {
@@ -93,6 +131,10 @@ const en: NewsroomStrings = {
   section: "Section",
   chooseSection: "Choose a section",
   headline: "Headline",
+  slug: "Web address (slug)",
+  slugHint: "Leave it empty to use the headline. Short English words work best. The code at the end keeps old links working if you change this later.",
+  slugPreview: "Story link:",
+  slugCode: "code",
   summary: "Summary",
   summaryHint: "One or two sentences. Shown under the headline on the front page.",
   body: "Story",
@@ -128,6 +170,30 @@ const en: NewsroomStrings = {
   metaSaving: "Saving…",
   metaSaved: "Saved. Each edition now uses this text.",
   metaTooLong: "Too long: keep titles to 120 and descriptions to 300 characters.",
+  addPhoto: "Add photo",
+  addingPhoto: "Adding photo…",
+  addPhotoHint: "Goes in after the paragraph you were typing.",
+  photoCaption: "Caption (optional)",
+  bodyContinue: "Continue the story…",
+  bodyPart: "Story, part {n}",
+  previewOpen: "Preview",
+  previewTitle: "Preview",
+  previewUnpublished: "This is how readers will see it. Not published yet.",
+  previewUnsaved: "This is how readers will see it. Your changes are not saved yet.",
+  previewClose: "Keep editing",
+  drafts: "Drafts",
+  draftsIntro: "Unfinished stories. Only you can see them until you publish.",
+  noDrafts: "No drafts. Use “Save draft” while writing a story to finish it later.",
+  draftEditTitle: "Edit draft",
+  draftEditIntro: "Carry on where you left off. Readers can't see this story until you publish it.",
+  untitled: "No headline yet",
+  saveDraft: "Save draft",
+  draftSaved: "Draft saved at {time}.",
+  seeDrafts: "See all drafts",
+  draftGoneNote: "This draft was already published or deleted. You can start a new story here.",
+  deleteDraftTitle: "Delete this draft?",
+  deleteDraftDescription: "“{title}” will be deleted. This can’t be undone.",
+  deleteDraftFailed: "The draft could not be deleted. Try again in a moment.",
   preview: "How it will look",
   previewEmpty: "Your headline appears here",
   previewNote: "Front-page card",
@@ -143,14 +209,19 @@ const en: NewsroomStrings = {
     lang: "Choose the language this story is written in.",
     category: "Choose a section for this story.",
     title: "Write a headline between 12 and 160 characters.",
+    slug: "Keep the web address under 80 characters.",
     summary: "Write a summary between 40 and 400 characters.",
-    body: "Write a story of at least 150 characters.",
+    body: "Write a story of 150 to 20,000 characters.",
     author: "Add the reporter’s name.",
     imageUrl: "Use a full photo link that starts with https://",
     imageFile: "Use a JPG, PNG or WebP photo up to 3 MB.",
     invalid: "The story was not published. Fix the marked fields and try again.",
     saveFailed: "The story could not be saved. Try again in a moment.",
     signedOut: "Your sign-in has ended. Sign in again to publish.",
+    draftGone: "This draft was already published or deleted. To keep this text, press Save draft.",
+    draftInvalid: "The draft was not saved. Fix the marked fields and try again.",
+    draftEmpty: "Write a headline, a summary or some of the story first, then save the draft.",
+    notReady: "The database needs an update first. Run pnpm db:setup once, then try again.",
     missing: "This story no longer exists. It may have been deleted.",
   },
 };
@@ -174,6 +245,10 @@ const hi: NewsroomStrings = {
   section: "सेक्शन",
   chooseSection: "सेक्शन चुनें",
   headline: "शीर्षक",
+  slug: "वेब पता (slug)",
+  slugHint: "ख़ाली छोड़ें तो शीर्षक से बनेगा। अंग्रेज़ी के छोटे शब्द सबसे अच्छे रहते हैं। आख़िर का कोड पुराने लिंक चालू रखता है, चाहे आप इसे बाद में बदलें।",
+  slugPreview: "ख़बर का लिंक:",
+  slugCode: "कोड",
   summary: "सारांश",
   summaryHint: "एक-दो वाक्य। पहले पन्ने पर शीर्षक के नीचे दिखेगा।",
   body: "पूरी ख़बर",
@@ -209,6 +284,30 @@ const hi: NewsroomStrings = {
   metaSaving: "सहेजा जा रहा है…",
   metaSaved: "सहेजा गया। हर संस्करण अब यही टेक्स्ट दिखाएगा।",
   metaTooLong: "बहुत लंबा: शीर्षक 120 और विवरण 300 अक्षरों तक रखें।",
+  addPhoto: "फ़ोटो जोड़ें",
+  addingPhoto: "फ़ोटो जोड़ी जा रही है…",
+  addPhotoHint: "जिस पैराग्राफ़ में लिख रहे थे, उसके बाद लगेगी।",
+  photoCaption: "कैप्शन (वैकल्पिक)",
+  bodyContinue: "ख़बर आगे लिखें…",
+  bodyPart: "ख़बर, भाग {n}",
+  previewOpen: "प्रीव्यू",
+  previewTitle: "प्रीव्यू",
+  previewUnpublished: "पाठकों को ख़बर ऐसी दिखेगी। अभी प्रकाशित नहीं हुई।",
+  previewUnsaved: "पाठकों को ख़बर ऐसी दिखेगी। आपके बदलाव अभी सहेजे नहीं गए।",
+  previewClose: "लिखना जारी रखें",
+  drafts: "ड्राफ़्ट",
+  draftsIntro: "अधूरी ख़बरें। प्रकाशित करने तक इन्हें सिर्फ़ आप देख सकते हैं।",
+  noDrafts: "कोई ड्राफ़्ट नहीं। ख़बर बाद में पूरी करने के लिए लिखते समय “ड्राफ़्ट सहेजें” दबाएँ।",
+  draftEditTitle: "ड्राफ़्ट बदलें",
+  draftEditIntro: "जहाँ छोड़ा था वहीं से लिखें। प्रकाशित करने तक पाठक यह ख़बर नहीं देख सकते।",
+  untitled: "अभी शीर्षक नहीं है",
+  saveDraft: "ड्राफ़्ट सहेजें",
+  draftSaved: "ड्राफ़्ट {time} पर सहेजा गया।",
+  seeDrafts: "सभी ड्राफ़्ट देखें",
+  draftGoneNote: "यह ड्राफ़्ट पहले ही प्रकाशित या हटाया जा चुका है। आप यहाँ नई ख़बर लिख सकते हैं।",
+  deleteDraftTitle: "यह ड्राफ़्ट हटाएँ?",
+  deleteDraftDescription: "“{title}” हट जाएगा। इसे वापस नहीं लाया जा सकता।",
+  deleteDraftFailed: "ड्राफ़्ट हटाया नहीं जा सका। थोड़ी देर बाद दोबारा कोशिश करें।",
   preview: "ऐसी दिखेगी",
   previewEmpty: "आपका शीर्षक यहाँ दिखेगा",
   previewNote: "पहले पन्ने का कार्ड",
@@ -224,14 +323,19 @@ const hi: NewsroomStrings = {
     lang: "चुनें कि ख़बर किस भाषा में लिखी है।",
     category: "इस ख़बर के लिए सेक्शन चुनें।",
     title: "12 से 160 अक्षरों का शीर्षक लिखें।",
+    slug: "वेब पता 80 अक्षरों से छोटा रखें।",
     summary: "40 से 400 अक्षरों का सारांश लिखें।",
-    body: "कम से कम 150 अक्षरों की ख़बर लिखें।",
+    body: "150 से 20,000 अक्षरों की ख़बर लिखें।",
     author: "संवाददाता का नाम लिखें।",
     imageUrl: "https:// से शुरू होने वाला पूरा फ़ोटो लिंक डालें।",
     imageFile: "3 MB तक की JPG, PNG या WebP फ़ोटो चुनें।",
     invalid: "ख़बर प्रकाशित नहीं हुई। चिह्नित खाने ठीक करके दोबारा कोशिश करें।",
     saveFailed: "ख़बर सहेजी नहीं जा सकी। थोड़ी देर बाद दोबारा कोशिश करें।",
     signedOut: "आपका साइन-इन ख़त्म हो गया। प्रकाशित करने के लिए फिर से साइन इन करें।",
+    draftGone: "यह ड्राफ़्ट पहले ही प्रकाशित या हटाया जा चुका है। यह टेक्स्ट रखने के लिए “ड्राफ़्ट सहेजें” दबाएँ।",
+    draftInvalid: "ड्राफ़्ट सहेजा नहीं गया। चिह्नित खाने ठीक करके दोबारा कोशिश करें।",
+    draftEmpty: "पहले शीर्षक, सारांश या थोड़ी ख़बर लिखें, फिर ड्राफ़्ट सहेजें।",
+    notReady: "पहले डेटाबेस को अपडेट करना होगा। एक बार pnpm db:setup चलाएँ, फिर कोशिश करें।",
     missing: "यह ख़बर अब मौजूद नहीं है। शायद इसे हटा दिया गया है।",
   },
 };
@@ -255,6 +359,10 @@ const pa: NewsroomStrings = {
   section: "ਸੈਕਸ਼ਨ",
   chooseSection: "ਸੈਕਸ਼ਨ ਚੁਣੋ",
   headline: "ਸਿਰਲੇਖ",
+  slug: "ਵੈੱਬ ਪਤਾ (slug)",
+  slugHint: "ਖ਼ਾਲੀ ਛੱਡੋ ਤਾਂ ਸਿਰਲੇਖ ਤੋਂ ਬਣੇਗਾ। ਅੰਗਰੇਜ਼ੀ ਦੇ ਛੋਟੇ ਸ਼ਬਦ ਸਭ ਤੋਂ ਵਧੀਆ ਰਹਿੰਦੇ ਹਨ। ਅਖ਼ੀਰਲਾ ਕੋਡ ਪੁਰਾਣੇ ਲਿੰਕ ਚਾਲੂ ਰੱਖਦਾ ਹੈ, ਭਾਵੇਂ ਤੁਸੀਂ ਇਸਨੂੰ ਬਾਅਦ ਵਿੱਚ ਬਦਲੋ।",
+  slugPreview: "ਖ਼ਬਰ ਦਾ ਲਿੰਕ:",
+  slugCode: "ਕੋਡ",
   summary: "ਸਾਰ",
   summaryHint: "ਇੱਕ-ਦੋ ਵਾਕ। ਪਹਿਲੇ ਪੰਨੇ 'ਤੇ ਸਿਰਲੇਖ ਦੇ ਹੇਠਾਂ ਦਿਖੇਗਾ।",
   body: "ਪੂਰੀ ਖ਼ਬਰ",
@@ -290,6 +398,30 @@ const pa: NewsroomStrings = {
   metaSaving: "ਸੰਭਾਲਿਆ ਜਾ ਰਿਹਾ ਹੈ…",
   metaSaved: "ਸੰਭਾਲਿਆ ਗਿਆ। ਹਰ ਸੰਸਕਰਣ ਹੁਣ ਇਹੀ ਟੈਕਸਟ ਵਰਤੇਗਾ।",
   metaTooLong: "ਬਹੁਤ ਲੰਮਾ: ਸਿਰਲੇਖ 120 ਅਤੇ ਵੇਰਵਾ 300 ਅੱਖਰਾਂ ਤੱਕ ਰੱਖੋ।",
+  addPhoto: "ਫ਼ੋਟੋ ਜੋੜੋ",
+  addingPhoto: "ਫ਼ੋਟੋ ਜੋੜੀ ਜਾ ਰਹੀ ਹੈ…",
+  addPhotoHint: "ਜਿਸ ਪੈਰੇ ਵਿੱਚ ਲਿਖ ਰਹੇ ਸੀ, ਉਸ ਤੋਂ ਬਾਅਦ ਲੱਗੇਗੀ।",
+  photoCaption: "ਕੈਪਸ਼ਨ (ਵਿਕਲਪਿਕ)",
+  bodyContinue: "ਖ਼ਬਰ ਅੱਗੇ ਲਿਖੋ…",
+  bodyPart: "ਖ਼ਬਰ, ਭਾਗ {n}",
+  previewOpen: "ਪ੍ਰੀਵਿਊ",
+  previewTitle: "ਪ੍ਰੀਵਿਊ",
+  previewUnpublished: "ਪਾਠਕਾਂ ਨੂੰ ਖ਼ਬਰ ਇੰਝ ਦਿਖੇਗੀ। ਹਾਲੇ ਪ੍ਰਕਾਸ਼ਿਤ ਨਹੀਂ ਹੋਈ।",
+  previewUnsaved: "ਪਾਠਕਾਂ ਨੂੰ ਖ਼ਬਰ ਇੰਝ ਦਿਖੇਗੀ। ਤੁਹਾਡੇ ਬਦਲਾਅ ਹਾਲੇ ਸੰਭਾਲੇ ਨਹੀਂ ਗਏ।",
+  previewClose: "ਲਿਖਣਾ ਜਾਰੀ ਰੱਖੋ",
+  drafts: "ਡਰਾਫ਼ਟ",
+  draftsIntro: "ਅਧੂਰੀਆਂ ਖ਼ਬਰਾਂ। ਪ੍ਰਕਾਸ਼ਿਤ ਕਰਨ ਤੱਕ ਇਹ ਸਿਰਫ਼ ਤੁਹਾਨੂੰ ਦਿਖਦੀਆਂ ਹਨ।",
+  noDrafts: "ਕੋਈ ਡਰਾਫ਼ਟ ਨਹੀਂ। ਖ਼ਬਰ ਬਾਅਦ ਵਿੱਚ ਪੂਰੀ ਕਰਨ ਲਈ ਲਿਖਦੇ ਸਮੇਂ “ਡਰਾਫ਼ਟ ਸੰਭਾਲੋ” ਦਬਾਓ।",
+  draftEditTitle: "ਡਰਾਫ਼ਟ ਬਦਲੋ",
+  draftEditIntro: "ਜਿੱਥੇ ਛੱਡਿਆ ਸੀ ਉੱਥੋਂ ਲਿਖੋ। ਪ੍ਰਕਾਸ਼ਿਤ ਕਰਨ ਤੱਕ ਪਾਠਕ ਇਹ ਖ਼ਬਰ ਨਹੀਂ ਦੇਖ ਸਕਦੇ।",
+  untitled: "ਹਾਲੇ ਸਿਰਲੇਖ ਨਹੀਂ ਹੈ",
+  saveDraft: "ਡਰਾਫ਼ਟ ਸੰਭਾਲੋ",
+  draftSaved: "ਡਰਾਫ਼ਟ {time} ਵਜੇ ਸੰਭਾਲਿਆ ਗਿਆ।",
+  seeDrafts: "ਸਾਰੇ ਡਰਾਫ਼ਟ ਦੇਖੋ",
+  draftGoneNote: "ਇਹ ਡਰਾਫ਼ਟ ਪਹਿਲਾਂ ਹੀ ਪ੍ਰਕਾਸ਼ਿਤ ਹੋ ਚੁੱਕਾ ਜਾਂ ਹਟਾਇਆ ਜਾ ਚੁੱਕਾ ਹੈ। ਤੁਸੀਂ ਇੱਥੇ ਨਵੀਂ ਖ਼ਬਰ ਲਿਖ ਸਕਦੇ ਹੋ।",
+  deleteDraftTitle: "ਇਹ ਡਰਾਫ਼ਟ ਹਟਾਉਣਾ ਹੈ?",
+  deleteDraftDescription: "“{title}” ਹਟ ਜਾਵੇਗਾ। ਇਸਨੂੰ ਵਾਪਸ ਨਹੀਂ ਲਿਆਂਦਾ ਜਾ ਸਕਦਾ।",
+  deleteDraftFailed: "ਡਰਾਫ਼ਟ ਹਟਾਇਆ ਨਹੀਂ ਜਾ ਸਕਿਆ। ਥੋੜ੍ਹੀ ਦੇਰ ਬਾਅਦ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
   preview: "ਇੰਝ ਦਿਖੇਗੀ",
   previewEmpty: "ਤੁਹਾਡਾ ਸਿਰਲੇਖ ਇੱਥੇ ਦਿਖੇਗਾ",
   previewNote: "ਪਹਿਲੇ ਪੰਨੇ ਦਾ ਕਾਰਡ",
@@ -305,14 +437,19 @@ const pa: NewsroomStrings = {
     lang: "ਚੁਣੋ ਕਿ ਖ਼ਬਰ ਕਿਸ ਭਾਸ਼ਾ ਵਿੱਚ ਲਿਖੀ ਹੈ।",
     category: "ਇਸ ਖ਼ਬਰ ਲਈ ਸੈਕਸ਼ਨ ਚੁਣੋ।",
     title: "12 ਤੋਂ 160 ਅੱਖਰਾਂ ਦਾ ਸਿਰਲੇਖ ਲਿਖੋ।",
+    slug: "ਵੈੱਬ ਪਤਾ 80 ਅੱਖਰਾਂ ਤੋਂ ਛੋਟਾ ਰੱਖੋ।",
     summary: "40 ਤੋਂ 400 ਅੱਖਰਾਂ ਦਾ ਸਾਰ ਲਿਖੋ।",
-    body: "ਘੱਟੋ-ਘੱਟ 150 ਅੱਖਰਾਂ ਦੀ ਖ਼ਬਰ ਲਿਖੋ।",
+    body: "150 ਤੋਂ 20,000 ਅੱਖਰਾਂ ਦੀ ਖ਼ਬਰ ਲਿਖੋ।",
     author: "ਪੱਤਰਕਾਰ ਦਾ ਨਾਂ ਲਿਖੋ।",
     imageUrl: "https:// ਨਾਲ ਸ਼ੁਰੂ ਹੋਣ ਵਾਲਾ ਪੂਰਾ ਫ਼ੋਟੋ ਲਿੰਕ ਪਾਓ।",
     imageFile: "3 MB ਤੱਕ ਦੀ JPG, PNG ਜਾਂ WebP ਫ਼ੋਟੋ ਚੁਣੋ।",
     invalid: "ਖ਼ਬਰ ਪ੍ਰਕਾਸ਼ਿਤ ਨਹੀਂ ਹੋਈ। ਨਿਸ਼ਾਨ ਲੱਗੇ ਖਾਨੇ ਠੀਕ ਕਰਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     saveFailed: "ਖ਼ਬਰ ਸੰਭਾਲੀ ਨਹੀਂ ਜਾ ਸਕੀ। ਥੋੜ੍ਹੀ ਦੇਰ ਬਾਅਦ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     signedOut: "ਤੁਹਾਡਾ ਸਾਈਨ-ਇਨ ਖ਼ਤਮ ਹੋ ਗਿਆ। ਪ੍ਰਕਾਸ਼ਿਤ ਕਰਨ ਲਈ ਮੁੜ ਸਾਈਨ ਇਨ ਕਰੋ।",
+    draftGone: "ਇਹ ਡਰਾਫ਼ਟ ਪਹਿਲਾਂ ਹੀ ਪ੍ਰਕਾਸ਼ਿਤ ਹੋ ਚੁੱਕਾ ਜਾਂ ਹਟਾਇਆ ਜਾ ਚੁੱਕਾ ਹੈ। ਇਹ ਟੈਕਸਟ ਰੱਖਣ ਲਈ “ਡਰਾਫ਼ਟ ਸੰਭਾਲੋ” ਦਬਾਓ।",
+    draftInvalid: "ਡਰਾਫ਼ਟ ਸੰਭਾਲਿਆ ਨਹੀਂ ਗਿਆ। ਨਿਸ਼ਾਨ ਲੱਗੇ ਖਾਨੇ ਠੀਕ ਕਰਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+    draftEmpty: "ਪਹਿਲਾਂ ਸਿਰਲੇਖ, ਸਾਰ ਜਾਂ ਥੋੜ੍ਹੀ ਖ਼ਬਰ ਲਿਖੋ, ਫਿਰ ਡਰਾਫ਼ਟ ਸੰਭਾਲੋ।",
+    notReady: "ਪਹਿਲਾਂ ਡਾਟਾਬੇਸ ਨੂੰ ਅੱਪਡੇਟ ਕਰਨਾ ਪਵੇਗਾ। ਇੱਕ ਵਾਰ pnpm db:setup ਚਲਾਓ, ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
     missing: "ਇਹ ਖ਼ਬਰ ਹੁਣ ਮੌਜੂਦ ਨਹੀਂ ਹੈ। ਸ਼ਾਇਦ ਇਸਨੂੰ ਹਟਾ ਦਿੱਤਾ ਗਿਆ ਹੈ।",
   },
 };
